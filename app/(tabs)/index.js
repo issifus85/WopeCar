@@ -19,6 +19,7 @@ import FilterModal from '../../components/FilterModal';
 import CarListCard from '../../components/CarListCard';
 import CarTileCard from '../../components/CarTileCard';
 import PromoBanner from '../../components/PromoBanner';
+import IdVerificationReminder from '../../components/IdVerificationReminder';
 import { logSearchCars } from '../../services/analytics';
 
 // Matches the tile FlatList's own initialNumToRender + a small buffer for
@@ -327,6 +328,8 @@ export default function HomeScreen() {
 
       <PromoBanner />
 
+      <IdVerificationReminder variant="home" style={styles.idReminder} />
+
       {showCartBanner && (
         <View style={styles.cartBanner}>
           <View style={styles.cartBannerTopRow}>
@@ -552,6 +555,10 @@ function createStyles(colors) {
       paddingBottom: 12,
       borderBottomLeftRadius: 28,
       borderBottomRightRadius: 28,
+    },
+    idReminder: {
+      marginHorizontal: 20,
+      marginTop: 12,
     },
     cartBanner: {
       backgroundColor: colors.highlight,

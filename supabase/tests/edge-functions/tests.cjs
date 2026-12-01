@@ -389,6 +389,57 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
     check('a renter cannot record a manual payment for themselves (403)', r3.status === 403 && r3.tables.bookings[0].balance_due === 300, JSON.stringify([r3.status, r3.body]));
   }
 
+  // ============================== send-id-verification-push ==============================
+  console.log('--- send-id-verification-push ---');
+  {
+    const old = new Date(Date.now() - 8 * 86400000).toISOString();
+    const recent = new Date(Date.now() - 2 * 86400000).toISOString();
+    const u = (id, extra = {}) => ({ id, role: 'renter', license_verification_status: 'pending', national_id_status: 'pending', id_reminder_push_sent_at: null, ...extra });
+    const tables = {
+      users: [
+        u('NONE'), // nothing uploaded -> both
+        u('LIC_ONLY'), // licence on file -> national ID only
+        u('FRONT_ONLY'), // only licence front + national ID -> licence
+        u('ALL'), // everything on file -> nothing
+        u('VERIFIED', { license_verification_status: 'verified', national_id_status: 'verified' }), // admin verified, no docs -> nothing
+        u('RECENT', { id_reminder_push_sent_at: recent }), // pushed 2 days ago -> skip
+        u('LAST_WEEK', { id_reminder_push_sent_at: old }), // pushed 8 days ago -> again
+        u('NO_TOKEN'), // no push token -> skip
+        u('ADMIN', { role: 'admin' }), // staff -> skip
+        u('VENDOR', { role: 'vendor' }), // vendor -> skip
+      ],
+      push_tokens: ['NONE', 'LIC_ONLY', 'FRONT_ONLY', 'ALL', 'VERIFIED', 'RECENT', 'LAST_WEEK', 'ADMIN', 'VENDOR', 'NONE'].map((user_id, i) => ({ id: i, user_id })),
+      documents: [
+        { user_id: 'LIC_ONLY', type: 'license_front' }, { user_id: 'LIC_ONLY', type: 'license_back' },
+        { user_id: 'FRONT_ONLY', type: 'license_front' }, { user_id: 'FRONT_ONLY', type: 'national_id' },
+        { user_id: 'ALL', type: 'license_front' }, { user_id: 'ALL', type: 'license_back' }, { user_id: 'ALL', type: 'national_id' },
+        { user_id: 'ALL', type: 'proof_of_address' },
+      ],
+    };
+    const { client, log } = makeDb(tables);
+    const deps = { createClient: () => client(null), env: { SUPABASE_URL: 'u', SUPABASE_SERVICE_ROLE_KEY: 's' }, fetch: async () => ({ ok: true, json: async () => ({}) }) };
+    const handler = loadFunction('send-id-verification-push/index.ts', deps);
+
+    const denied = await handler(new Request('https://x/fn', { method: 'POST', body: '{}' }));
+    check('id push: refuses a caller without the cron secret (401)', denied.status === 401 && log.invokes.length === 0);
+
+    const res = await handler(new Request('https://x/fn', { method: 'POST', headers: { 'x-cron-secret': 'internal-secret' }, body: '{}' }));
+    const body = await res.json();
+    const sent = log.invokes.filter((i) => i.name === 'send-push-notification').flatMap((i) => i.body.notifications);
+    const byUser = Object.fromEntries(sent.map((n) => [n.userId, n]));
+    check('id push: sends to exactly the renters missing ID', JSON.stringify(Object.keys(byUser).sort()) === JSON.stringify(['FRONT_ONLY', 'LAST_WEEK', 'LIC_ONLY', 'NONE']), JSON.stringify(Object.keys(byUser)));
+    check('id push: one push per user even with two devices', sent.filter((n) => n.userId === 'NONE').length === 1, JSON.stringify(sent));
+    check('id push: message names what is missing', /licence and Ghana Card/.test(byUser.NONE?.body) && /Ghana Card or national ID/.test(byUser.LIC_ONLY?.body) && /licence \(front and back\)/.test(byUser.FRONT_ONLY?.body), JSON.stringify(byUser));
+    check('id push: tapping opens Documents', sent.every((n) => n.data?.url === '/documents'));
+    const stamped = tables.users.filter((x) => x.id_reminder_push_sent_at && x.id_reminder_push_sent_at > recent).map((x) => x.id).sort();
+    check('id push: records the send so it waits a week', JSON.stringify(stamped) === JSON.stringify(['FRONT_ONLY', 'LAST_WEEK', 'LIC_ONLY', 'NONE']), JSON.stringify(stamped));
+    check('id push: summary counts', res.status === 200 && body.notified === 4 && body.missingBoth === 2, JSON.stringify(body));
+
+    log.invokes.length = 0;
+    await handler(new Request('https://x/fn', { method: 'POST', headers: { 'x-cron-secret': 'internal-secret' }, body: '{}' }));
+    check('id push: a second run the same week sends nothing', log.invokes.length === 0, JSON.stringify(log.invokes));
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();
