@@ -15,10 +15,17 @@ function normalizeDocument(raw) {
     carId: raw.carId ?? null,
     carName: raw.carName ?? null,
     signedUrl: raw.signedUrl ?? null,
+    // Storage path for uploaded files. The Documents Hub signs it only when
+    // the user taps the row (see getDocumentUrl) instead of signing every
+    // file up front.
+    filePath: raw.filePath ?? null,
     // In-app navigation target for VIR reports (no external file exists
     // for these - see services/inspectionsApi.js) - null for every other
     // document type, which keeps using signedUrl/Linking.openURL as before.
     reportRoute: raw.reportRoute ?? null,
+    // Trip docs only: the booking they belong to, so the Hub can label and
+    // group them by car + dates instead of a raw booking uuid.
+    booking: raw.booking ?? null,
     createdAt: raw.createdAt,
   };
 }
@@ -29,31 +36,55 @@ async function signedUrlFor(filePath) {
   return data?.signedUrl ?? null;
 }
 
-async function getVerificationDocs() {
+/** Signs one Documents Hub file at the moment the user opens it. */
+export async function getDocumentUrl(filePath) {
+  return signedUrlFor(filePath);
+}
+
+function normalizeBooking(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    ref: row.booking_ref ?? null,
+    startDate: row.start_date ?? null,
+    endDate: row.end_date ?? null,
+    carName: row.cars?.name ?? null,
+  };
+}
+
+const BOOKING_EMBED = 'bookings!inner(id, booking_ref, renter_id, start_date, end_date, cars(name))';
+
+// Every query below is scoped to the signed-in user explicitly. RLS alone
+// is not enough here: admins match documents_admin_all /
+// rental_agreements_admin_all / vehicle_inspections_admin_all, so without
+// these filters an admin's Documents screen pulled every customer's files
+// and agreements (and signed a URL for each upload), which is what made the
+// screen spin for minutes.
+async function getVerificationDocs(userId) {
   const { data, error } = await supabase
     .from('documents')
     .select('id, type, file_path, booking_id, created_at')
+    .eq('user_id', userId)
     .in('type', VERIFICATION_TYPES)
     .order('created_at', { ascending: false });
   if (error) throw error;
 
-  return Promise.all(
-    (data ?? []).map(async (row) => normalizeDocument({
-      id: row.id,
-      type: row.type,
-      status: 'uploaded',
-      bookingId: row.booking_id,
-      signedUrl: await signedUrlFor(row.file_path),
-      createdAt: row.created_at,
-    }))
-  );
+  return (data ?? []).map((row) => normalizeDocument({
+    id: row.id,
+    type: row.type,
+    status: 'uploaded',
+    bookingId: row.booking_id,
+    filePath: row.file_path,
+    createdAt: row.created_at,
+  }));
 }
 
-async function getTripDocs() {
+async function getTripDocs(userId) {
   const { data, error } = await supabase
     .from('rental_agreements')
-    .select('id, booking_id, submitted_at')
+    .select(`id, booking_id, submitted_at, ${BOOKING_EMBED}`)
     .eq('status', 'submitted')
+    .eq('bookings.renter_id', userId)
     .order('submitted_at', { ascending: false });
   if (error) throw error;
 
@@ -62,53 +93,53 @@ async function getTripDocs() {
     type: 'rental_agreement',
     status: 'submitted',
     bookingId: row.booking_id,
+    booking: normalizeBooking(row.bookings),
     reportRoute: { pathname: '/rental-agreement/report', params: { bookingId: row.booking_id } },
     createdAt: row.submitted_at,
   }));
 }
 
-async function getVirDocs() {
+async function getVirDocs(userId) {
   const { data, error } = await supabase
     .from('vehicle_inspections')
-    .select('id, type, booking_id, submitted_at')
+    .select(`id, type, booking_id, submitted_at, ${BOOKING_EMBED}`)
     .eq('status', 'submitted')
+    .eq('bookings.renter_id', userId)
     .order('submitted_at', { ascending: false });
   if (error) throw error;
 
   return (data ?? []).map((row) => normalizeDocument({
     id: row.id,
-    type: 'vir_report',
+    type: row.type === 'post' ? 'vir_post' : 'vir_pre',
     status: 'submitted',
     bookingId: row.booking_id,
+    booking: normalizeBooking(row.bookings),
     reportRoute: { pathname: '/inspection/report', params: { bookingId: row.booking_id, type: row.type } },
     createdAt: row.submitted_at,
   }));
 }
 
 // This user's own uploads across all their cars (vendor's-eye view for the
-// Documents Hub) - view-only here, same as trip/vir below; uploading only
+// Documents Hub) - view-only here, same as trip/vir above; uploading only
 // happens once, from the Add Car wizard (see uploadCarDocument).
-async function getVehicleDocs() {
-  const user = await getCurrentUser();
+async function getVehicleDocs(userId) {
   const { data, error } = await supabase
     .from('documents')
     .select('id, type, file_path, car_id, created_at, cars(name)')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .in('type', CAR_DOCUMENT_TYPES)
     .order('created_at', { ascending: false });
   if (error) throw error;
 
-  return Promise.all(
-    (data ?? []).map(async (row) => normalizeDocument({
-      id: row.id,
-      type: row.type,
-      status: 'uploaded',
-      carId: row.car_id,
-      carName: row.cars?.name ?? null,
-      signedUrl: await signedUrlFor(row.file_path),
-      createdAt: row.created_at,
-    }))
-  );
+  return (data ?? []).map((row) => normalizeDocument({
+    id: row.id,
+    type: row.type,
+    status: 'uploaded',
+    carId: row.car_id,
+    carName: row.cars?.name ?? null,
+    filePath: row.file_path,
+    createdAt: row.created_at,
+  }));
 }
 
 /**
@@ -153,8 +184,10 @@ export async function getMyVerificationDocumentsByType() {
  * actually showed up here.
  */
 export async function getDocuments() {
+  const user = await getCurrentUser();
+  if (!user) return { verification: [], trip: [], vir: [], vehicle: [] };
   const [verification, trip, vir, vehicle] = await Promise.all([
-    getVerificationDocs(), getTripDocs(), getVirDocs(), getVehicleDocs(),
+    getVerificationDocs(user.id), getTripDocs(user.id), getVirDocs(user.id), getVehicleDocs(user.id),
   ]);
   return { verification, trip, vir, vehicle };
 }

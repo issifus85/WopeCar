@@ -9,6 +9,10 @@ import { useAuth } from '../contexts/AuthContext';
 import * as documentsApi from '../services/documentsApi';
 import { pickImage } from '../services/imagePicker';
 import PhotoSourceSheet from '../components/PhotoSourceSheet';
+import { groupTripDocuments, tripDocumentLabel } from '../utils/tripDocuments';
+
+// Trips shown before "Show all" - most renters only care about the latest few.
+const TRIPS_SHOWN_COLLAPSED = 5;
 
 const VERIFICATION_TYPES = [
   { type: 'license_front', label: "Driver's License - Front" },
@@ -78,6 +82,42 @@ function VerificationRow({ config, document, isUploading, last, onView, onUpload
   );
 }
 
+function TripCard({ trip, expanded, onToggle, onView, openingId, last, styles, colors }) {
+  const title = trip.carName || 'Trip';
+  const subtitle = [trip.dates, trip.ref].filter(Boolean).join(' · ');
+  const count = trip.docs.length;
+  return (
+    <View style={[styles.tripCard, last && styles.rowLast]}>
+      <TouchableOpacity style={styles.tripHeader} onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded }}>
+        <View style={styles.rowIcon}>
+          <Ionicons name="car-outline" size={18} color={colors.teal} />
+        </View>
+        <View style={styles.rowInfo}>
+          <Text style={styles.rowLabel} numberOfLines={1}>{title}</Text>
+          {subtitle ? <Text style={styles.rowSubtitle} numberOfLines={1}>{subtitle}</Text> : null}
+        </View>
+        <View style={styles.countPill}>
+          <Text style={styles.countPillText}>{count}</Text>
+        </View>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSubtle} />
+      </TouchableOpacity>
+      {expanded && trip.docs.map((doc) => (
+        <TouchableOpacity key={doc.id} style={styles.subRow} onPress={() => onView(doc)} disabled={openingId === doc.id}>
+          <Ionicons
+            name={doc.type === 'rental_agreement' ? 'document-text-outline' : 'clipboard-outline'}
+            size={16}
+            color={colors.teal}
+          />
+          <Text style={styles.subRowLabel}>{tripDocumentLabel(doc.type)}</Text>
+          {openingId === doc.id
+            ? <ActivityIndicator size="small" color={colors.teal} />
+            : <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} />}
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
 function EmptySection({ text, styles, colors }) {
   return (
     <View style={styles.emptyRow}>
@@ -98,6 +138,9 @@ export default function DocumentsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [uploadingType, setUploadingType] = useState(null);
   const [pickerType, setPickerType] = useState(null); // which verification doc type opened the Take Photo/Choose from Library sheet
+  const [openingId, setOpeningId] = useState(null); // document whose file is being signed after a tap
+  const [expandedTrips, setExpandedTrips] = useState(null); // Set of bookingIds; null = default (latest trip open)
+  const [showAllTrips, setShowAllTrips] = useState(false);
 
   // Only reached from Profile's menu (pushed from inside the (tabs) group's
   // nested navigator), so the default back button can leave GO_BACK
@@ -128,14 +171,30 @@ export default function DocumentsScreen() {
 
   useFocusEffect(load);
 
-  const handleView = (document) => {
+  const handleView = async (document) => {
     // VIR reports have no external file (see services/inspectionsApi.js) -
     // they open the in-app read-only report screen instead.
     if (document.reportRoute) {
       router.push(document.reportRoute);
       return;
     }
-    Linking.openURL(document.signedUrl);
+    if (document.signedUrl) {
+      Linking.openURL(document.signedUrl);
+      return;
+    }
+    // Files are signed on tap rather than all at once on load, which kept
+    // the screen on a spinner while every upload got its own signed URL.
+    if (openingId) return;
+    setOpeningId(document.id);
+    try {
+      const url = await documentsApi.getDocumentUrl(document.filePath);
+      if (!url) throw new Error('missing url');
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Could not open document', 'Please check your connection and try again.');
+    } finally {
+      setOpeningId(null);
+    }
   };
 
   const handleUpload = (type) => {
@@ -187,8 +246,18 @@ export default function DocumentsScreen() {
     };
   });
 
-  const tripByBooking = groupByBooking(documents.trip);
-  const virByBooking = groupByBooking(documents.vir);
+  const trips = groupTripDocuments([...documents.trip, ...documents.vir]);
+  const visibleTrips = showAllTrips ? trips : trips.slice(0, TRIPS_SHOWN_COLLAPSED);
+  const isTripExpanded = (bookingId, index) => (
+    expandedTrips ? expandedTrips.has(bookingId) : index === 0
+  );
+  const toggleTrip = (bookingId, index) => {
+    setExpandedTrips((current) => {
+      const next = new Set(current ?? (trips[0] ? [trips[0].bookingId] : []));
+      if (isTripExpanded(bookingId, index)) next.delete(bookingId); else next.add(bookingId);
+      return next;
+    });
+  };
   const vehicleByCar = groupByCar(documents.vehicle);
 
   return (
@@ -200,7 +269,7 @@ export default function DocumentsScreen() {
             key={config.type}
             config={config}
             document={document}
-            isUploading={uploadingType === config.type}
+            isUploading={uploadingType === config.type || (!!document && openingId === document.id)}
             last={index === verificationDocs.length - 1}
             onView={handleView}
             onUpload={handleUpload}
@@ -210,54 +279,36 @@ export default function DocumentsScreen() {
         ))}
       </Section>
 
-      <Section title="Trip Documents" styles={styles}>
-        {tripByBooking.length === 0 ? (
-          <EmptySection text="No rental agreements or insurance certificates yet." styles={styles} colors={colors} />
+      <Section title={trips.length > 0 ? `Trip Documents (${trips.length})` : 'Trip Documents'} styles={styles}>
+        {trips.length === 0 ? (
+          <EmptySection text="Rental agreements and inspection reports for your trips will appear here." styles={styles} colors={colors} />
         ) : (
-          tripByBooking.map(({ bookingId, docs }) => (
-            <View key={bookingId ?? 'none'}>
-              {docs.map((doc) => (
-                <TouchableOpacity key={doc.id} style={styles.row} onPress={() => handleView(doc)}>
-                  <View style={styles.rowIcon}>
-                    <Ionicons name="document-text" size={18} color={colors.teal} />
-                  </View>
-                  <View style={styles.rowInfo}>
-                    <Text style={styles.rowLabel}>{tripDocLabel(doc.type)}</Text>
-                    <Text style={styles.rowSubtitle}>Booking #{bookingId}</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.textSubtle} />
-                </TouchableOpacity>
-              ))}
-            </View>
+          visibleTrips.map((trip, index) => (
+            <TripCard
+              key={trip.bookingId ?? 'none'}
+              trip={trip}
+              expanded={isTripExpanded(trip.bookingId, index)}
+              onToggle={() => toggleTrip(trip.bookingId, index)}
+              onView={handleView}
+              openingId={openingId}
+              last={index === visibleTrips.length - 1}
+              styles={styles}
+              colors={colors}
+            />
           ))
+        )}
+        {trips.length > TRIPS_SHOWN_COLLAPSED && (
+          <TouchableOpacity style={styles.linkRow} onPress={() => setShowAllTrips((v) => !v)}>
+            <Text style={styles.linkRowText}>
+              {showAllTrips ? 'Show fewer trips' : `Show all ${trips.length} trips`}
+            </Text>
+            <Ionicons name={showAllTrips ? 'chevron-up' : 'chevron-down'} size={16} color={colors.teal} />
+          </TouchableOpacity>
         )}
         <TouchableOpacity style={styles.linkRow} onPress={() => router.push('/settings/payment-history')}>
           <Text style={styles.linkRowText}>Invoices &amp; Receipts</Text>
           <Ionicons name="chevron-forward" size={16} color={colors.teal} />
         </TouchableOpacity>
-      </Section>
-
-      <Section title="Vehicle Inspection Reports" styles={styles}>
-        {virByBooking.length === 0 ? (
-          <EmptySection text="Completed pre/post-rental inspection reports will appear here." styles={styles} colors={colors} />
-        ) : (
-          virByBooking.map(({ bookingId, docs }) => (
-            <View key={bookingId ?? 'none'}>
-              {docs.map((doc) => (
-                <TouchableOpacity key={doc.id} style={styles.row} onPress={() => handleView(doc)}>
-                  <View style={styles.rowIcon}>
-                    <Ionicons name="clipboard" size={18} color={colors.teal} />
-                  </View>
-                  <View style={styles.rowInfo}>
-                    <Text style={styles.rowLabel}>Inspection Report</Text>
-                    <Text style={styles.rowSubtitle}>Booking #{bookingId}</Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.textSubtle} />
-                </TouchableOpacity>
-              ))}
-            </View>
-          ))
-        )}
       </Section>
 
       {vehicleByCar.length > 0 && (
@@ -278,7 +329,9 @@ export default function DocumentsScreen() {
                     <Text style={styles.rowLabel}>{vehicleDocLabel(doc.type)}</Text>
                     <Text style={styles.rowSubtitle}>Tap to view</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.textSubtle} />
+                  {openingId === doc.id
+                    ? <ActivityIndicator size="small" color={colors.teal} />
+                    : <Ionicons name="chevron-forward" size={18} color={colors.textSubtle} />}
                 </TouchableOpacity>
               ))}
             </View>
@@ -297,22 +350,8 @@ export default function DocumentsScreen() {
   );
 }
 
-function tripDocLabel(type) {
-  return type === 'rental_agreement' ? 'Rental Agreement' : 'Insurance Certificate';
-}
-
 function vehicleDocLabel(type) {
   return type === 'roadworthy' ? 'Roadworthy Certificate' : 'Insurance Policy';
-}
-
-function groupByBooking(docs) {
-  const byBooking = new Map();
-  docs.forEach((doc) => {
-    const key = doc.bookingId ?? null;
-    if (!byBooking.has(key)) byBooking.set(key, []);
-    byBooking.get(key).push(doc);
-  });
-  return Array.from(byBooking.entries()).map(([bookingId, list]) => ({ bookingId, docs: list }));
 }
 
 function groupByCar(docs) {
@@ -437,6 +476,44 @@ function createStyles(colors) {
       fontFamily: FONTS.semiBold,
       fontSize: 13,
       color: colors.teal,
+    },
+    tripCard: {
+      borderBottomWidth: 1,
+      borderBottomColor: colors.divider,
+    },
+    tripHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingVertical: 14,
+    },
+    countPill: {
+      minWidth: 22,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 11,
+      backgroundColor: colors.highlight,
+      alignItems: 'center',
+    },
+    countPillText: {
+      fontFamily: FONTS.semiBold,
+      fontSize: 11,
+      color: colors.teal,
+    },
+    subRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 12,
+      paddingLeft: 48,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    subRowLabel: {
+      flex: 1,
+      fontFamily: FONTS.regular,
+      fontSize: 13,
+      color: colors.textPrimary,
     },
     groupHeading: {
       fontFamily: FONTS.semiBold,
