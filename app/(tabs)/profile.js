@@ -10,6 +10,7 @@ import { useAppTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useInbox } from '../../contexts/InboxContext';
 import { useSettings } from '../../contexts/SettingsContext';
+import IdVerificationReminder from '../../components/IdVerificationReminder';
 import { getVendorProfile } from '../../services/vendorCarsApi';
 import { resizeImageUrl, CAR_PHOTO_BLURHASH } from '../../utils/imageUrl';
 
@@ -127,6 +128,8 @@ export default function ProfileScreen() {
         <Ionicons name="chevron-forward" size={20} color={colors.textSubtle} />
       </TouchableOpacity>
 
+      <IdVerificationReminder variant="account" style={styles.idReminder} />
+
       <View style={styles.menu}>
         {MENU_ITEMS.map((item, index) => (
           <TouchableOpacity
@@ -242,6 +245,10 @@ function createStyles(colors) {
       marginTop: 12,
       borderRadius: 14,
       padding: 16,
+    },
+    idReminder: {
+      marginHorizontal: 16,
+      marginTop: 12,
     },
     hostIcon: {
       width: 44,
