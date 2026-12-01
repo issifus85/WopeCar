@@ -9,7 +9,7 @@ const FN = path.join(__dirname, '..', '..', 'functions');
 function makeDb(tables) {
   const log = { updates: [], inserts: [], rpcs: [], invokes: [] };
   function builder(table) {
-    const state = { filters: [], mode: 'select', patch: null, row: null };
+    const state = { filters: [], mode: 'select', patch: null, row: null, range: null };
     const run = () => {
       let rows = (tables[table] ?? []).slice();
       for (const f of state.filters) {
@@ -34,11 +34,13 @@ function makeDb(tables) {
         state.inserted = row;
         return { data: row, error: null };
       }
+      if (state.range) rows = rows.slice(state.range[0], state.range[1] + 1);
       return { data: rows, error: null };
     };
     const b = {
       select() { return b; },
       limit() { return b; },
+      range(from, to) { state.range = [from, to]; return b; },
       order() { return b; },
       or(expr) {
         // Supports the PostgREST forms used here: col.is.null and col.lt.value, comma = OR.
@@ -78,7 +80,7 @@ function loadFunction(rel, deps) {
     if (spec.includes('supabase-js')) return { createClient: deps.createClient };
     if (spec.endsWith('_shared/modifyPricing.ts')) return loadShared('_shared/modifyPricing.ts');
     if (spec.endsWith('_shared/time.ts')) return loadShared('_shared/time.ts');
-    if (spec.endsWith('_shared/cronAuth.ts')) return { getInternalSecret: async () => 'internal-secret', isTrustedInternalCaller: async (r) => r.headers.get('x-cron-secret') === 'internal-secret' };
+    if (spec.endsWith('_shared/cronAuth.ts')) return { getInternalSecret: async () => 'internal-secret', isTrustedInternalCaller: async (r) => r.headers.get('x-cron-secret') === 'internal-secret', unauthorizedResponse: () => new Response(JSON.stringify({ error: 'Unauthorized.' }), { status: 401 }) };
     if (spec.endsWith('_shared/balancePayment.ts') || spec.endsWith('_shared/confirmPayment.ts') || spec.endsWith('_shared/cancellationRefund.ts')) return loadWithFetch(spec.split('/').pop(), deps);
     // Alerts are recorded, not sent: tests assert on deps.alerts that a refused refund raised one.
     if (spec.endsWith('_shared/alerts.ts')) {
