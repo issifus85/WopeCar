@@ -49,6 +49,17 @@ export function formatCurrency(amount, currency = DEFAULT_CURRENCY) {
   }
 }
 
+// A day's rate as a bare number for a calendar cell (no currency symbol - the calendar says which currency once, under the
+// grid). Same conversion and separators as formatCurrency; 10,000+ is shortened to "12.5k" so it fits a ~48px cell.
+export function formatDayPrice(amount, currency = DEFAULT_CURRENCY) {
+  const value = (Number(amount) || 0) / (currency.rate || 1);
+  if (value >= 10000) {
+    const k = value / 1000;
+    return `${formatNumber(k, k >= 100 ? 0 : 1, currency.thousandSeparator, currency.decimalSeparator).replace(/[.,]0$/, '')}k`;
+  }
+  return formatNumber(value, currency.decimals ?? 0, currency.thousandSeparator, currency.decimalSeparator);
+}
+
 // Matches the live site's booking widget and T&Cs (wopecar.com/book-a-car/<slug>):
 // a flat delivery/collection fee for self-drive rentals only, plus a refundable
 // security deposit (all rentals) of 25% of the rental+add-ons subtotal, or a

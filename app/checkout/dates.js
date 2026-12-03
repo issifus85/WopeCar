@@ -5,10 +5,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { FONTS } from '../../constants/theme';
 import { useAppTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { getMinBookingDays, calculateRentalPricing, applyDriverMode, formatCurrency, useWithDriverFeePerDay } from '../../constants/pricing';
+import { getMinBookingDays, calculateRentalPricing, applyDriverMode, formatCurrency, formatDayPrice, useWithDriverFeePerDay } from '../../constants/pricing';
 import { useCurrency } from '../../contexts/CurrencyContext';
 import { fetchCarById, fetchCarAvailability } from '../../services/carsApi';
-import { isSundayBlockedForCar } from '../../services/vendorCalendar';
+import { isSundayBlockedForCar, toISODate } from '../../services/vendorCalendar';
+import { useCarDailyPrices } from '../../services/carPricingApi';
 import { useCheckout } from '../../contexts/CheckoutContext';
 import { SELF_DRIVE_SLOTS, CHAUFFEUR_PICKUP_SLOTS, CHAUFFEUR_RETURN_SLOTS } from '../../constants/bookingTimeSlots';
 import CheckoutHeader from '../../components/CheckoutHeader';
@@ -288,6 +289,12 @@ export default function CheckoutDatesScreen() {
       .finally(() => setIsLoading(false));
   }, [carId]);
 
+  // Each open day shows its own rate under the date (custom car_date_prices price, else the car's base rate), like the admin
+  // Availability calendar - December's seasonal rates differ from the listed price, so the renter sees them before checkout.
+  const dailyPrices = useCarDailyPrices(carId, toISODate(today));
+  const basePrice = Number(carData?.pricePerDay) || 0;
+  const hasSeasonalPrices = !!dailyPrices && Object.entries(dailyPrices).some(([, p]) => p !== basePrice);
+
   const isDayBooked = (day) => {
     return bookedRanges.some(range => day >= range.start && day <= range.end);
   };
@@ -549,11 +556,14 @@ export default function CheckoutDatesScreen() {
             const isEnd = isSameDay(day, tempEnd);
             const isInRange = tempStart && tempEnd && day > tempStart && day < tempEnd;
             const isToday = isSameDay(day, today);
+            const custom = dailyPrices?.[toISODate(day)];
+            const dayPrice = dailyPrices && !isDisabled && basePrice > 0 ? (custom ?? basePrice) : null;
+            const isSpecialRate = dayPrice != null && dayPrice !== basePrice;
 
             return (
               <TouchableOpacity
                 key={day.toISOString()}
-                style={[styles.dayCell, isInRange && styles.dayCellInRange]}
+                style={[dailyPrices ? styles.dayCellPriced : styles.dayCell, isInRange && styles.dayCellInRange]}
                 onPress={() => handleDayPress(day)}
                 disabled={isDisabled}
               >
@@ -572,10 +582,22 @@ export default function CheckoutDatesScreen() {
                     {day.getDate()}
                   </Text>
                 </View>
+                {dailyPrices && (
+                  <Text style={[styles.dayPrice, isSpecialRate && styles.dayPriceSpecial]} numberOfLines={1}>
+                    {dayPrice != null ? formatDayPrice(dayPrice, activeCurrency) : ' '}
+                  </Text>
+                )}
               </TouchableOpacity>
             );
           })}
         </View>
+
+        {dailyPrices && basePrice > 0 && (
+          <Text style={styles.priceCaption}>
+            Daily rates in {activeCurrency?.symbol ?? 'GH₵'}
+            {hasSeasonalPrices ? ' · orange = seasonal rate' : ''}
+          </Text>
+        )}
 
         {tempStart && tempEnd && (
           <View style={[styles.summaryBox, isBelowMinimum && styles.summaryBoxWarning]}>
@@ -880,6 +902,29 @@ function createStyles(colors) {
     aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dayCellPriced: {
+    width: '14.28%',
+    height: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayPrice: {
+    fontFamily: FONTS.medium,
+    fontSize: 9.5,
+    color: colors.textMuted,
+    marginTop: 1,
+  },
+  dayPriceSpecial: {
+    fontFamily: FONTS.semiBold,
+    color: colors.orange,
+  },
+  priceCaption: {
+    fontFamily: FONTS.regular,
+    fontSize: 11,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: 6,
   },
   dayCellInRange: {
     backgroundColor: colors.highlight,
