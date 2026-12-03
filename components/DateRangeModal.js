@@ -3,6 +3,10 @@ import { StyleSheet, Text, View, TouchableOpacity, Modal, Pressable } from 'reac
 import { Ionicons } from '@expo/vector-icons';
 import { FONTS } from '../constants/theme';
 import { useAppTheme } from '../contexts/ThemeContext';
+import { useCurrency } from '../contexts/CurrencyContext';
+import { formatDayPrice } from '../constants/pricing';
+import { useCarDailyPrices } from '../services/carPricingApi';
+import { toISODate } from '../services/vendorCalendar';
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const MONTH_NAMES = [
@@ -57,8 +61,11 @@ export function formatDateShort(date) {
  * WC-2026-9880, where a renter trying to extend their return date ended up with their pickup date
  * shifted forward by a day as well. A fresh pick (checkout, home search) has no existing trip to
  * protect, so it keeps the old "two dates picked -> next tap starts over" behavior.
+ * carId + basePrice: when picking dates for one car (Modify Booking), each open day shows that day's rate under
+ * the date - its car_date_prices price, else basePrice - like the admin Availability calendar. Home search has no
+ * car, so it passes neither and shows no prices.
  */
-export default function DateRangeModal({ visible, onClose, startDate, endDate, onApply, minDate, allowedDates, preserveStartOnEdit }) {
+export default function DateRangeModal({ visible, onClose, startDate, endDate, onApply, minDate, allowedDates, preserveStartOnEdit, carId, basePrice }) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const today = stripTime(new Date());
@@ -69,6 +76,10 @@ export default function DateRangeModal({ visible, onClose, startDate, endDate, o
   // The calendar can go back as far as the earliest day that can actually be picked.
   const earliest = allowed.reduce((min, d) => (d < min ? d : min), minDay);
   const [viewMonth, setViewMonth] = useState(startDate ? stripTime(startDate) : today);
+  const { activeCurrency } = useCurrency();
+  const base = Number(basePrice) || 0;
+  const dailyPrices = useCarDailyPrices(carId && base > 0 ? carId : null, toISODate(earliest));
+  const hasSeasonalPrices = !!dailyPrices && Object.values(dailyPrices).some((p) => p !== base);
   const [tempStart, setTempStart] = useState(startDate ?? null);
   const [tempEnd, setTempEnd] = useState(endDate ?? null);
 
@@ -173,11 +184,13 @@ export default function DateRangeModal({ visible, onClose, startDate, endDate, o
               const isEnd = isSameDay(day, tempEnd);
               const isInRange = tempStart && tempEnd && day > tempStart && day < tempEnd;
               const isToday = isSameDay(day, today);
+              const dayPrice = dailyPrices && !isDisabled ? (dailyPrices[toISODate(day)] ?? base) : null;
+              const isSpecialRate = dayPrice != null && dayPrice !== base;
 
               return (
                 <TouchableOpacity
                   key={day.toISOString()}
-                  style={[styles.dayCell, isInRange && styles.dayCellInRange]}
+                  style={[dailyPrices ? styles.dayCellPriced : styles.dayCell, isInRange && styles.dayCellInRange]}
                   onPress={() => handleDayPress(day)}
                   disabled={isDisabled}
                 >
@@ -194,10 +207,22 @@ export default function DateRangeModal({ visible, onClose, startDate, endDate, o
                       {day.getDate()}
                     </Text>
                   </View>
+                  {dailyPrices && (
+                    <Text style={[styles.dayPrice, isSpecialRate && styles.dayPriceSpecial]} numberOfLines={1}>
+                      {dayPrice != null ? formatDayPrice(dayPrice, activeCurrency) : ' '}
+                    </Text>
+                  )}
                 </TouchableOpacity>
               );
             })}
           </View>
+
+          {dailyPrices && (
+            <Text style={styles.priceCaption}>
+              Daily rates in {activeCurrency?.symbol ?? 'GH₵'}
+              {hasSeasonalPrices ? ' · orange = seasonal rate' : ''}
+            </Text>
+          )}
 
           <View style={styles.footer}>
             <TouchableOpacity onPress={handleClear}>
@@ -277,6 +302,29 @@ function createStyles(colors) {
     aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dayCellPriced: {
+    width: '14.28%',
+    height: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayPrice: {
+    fontFamily: FONTS.medium,
+    fontSize: 9.5,
+    color: colors.textMuted,
+    marginTop: 1,
+  },
+  dayPriceSpecial: {
+    fontFamily: FONTS.semiBold,
+    color: colors.orange,
+  },
+  priceCaption: {
+    fontFamily: FONTS.regular,
+    fontSize: 11,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: 6,
   },
   dayCellInRange: {
     backgroundColor: colors.highlight,

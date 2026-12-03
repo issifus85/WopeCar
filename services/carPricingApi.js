@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import supabase from './supabase';
 
 /**
@@ -50,4 +51,29 @@ export async function deleteDatePrices(carId, dates) {
   if (!dates?.length) return;
   const { error } = await supabase.from('car_date_prices').delete().eq('car_id', carId).in('date', dates);
   if (error) throw error;
+}
+
+/**
+ * {iso: price} custom-price map for a car from `fromDate` (default today) onward, for the renter-facing date pickers
+ * (checkout dates, Modify Booking) to print each day's rate under its date - the same "override else price_per_day"
+ * rule the admin Availability calendar uses. Null until loaded; on a failed fetch it stays null and the pickers simply
+ * show no prices (checkout's own pricing still refetches and is authoritative).
+ */
+export function useCarDailyPrices(carId, fromDate) {
+  const [map, setMap] = useState(null);
+  useEffect(() => {
+    setMap(null);
+    if (!carId) return undefined;
+    let cancelled = false;
+    listDatePrices(carId, fromDate ? { fromDate } : undefined)
+      .then((rows) => {
+        if (cancelled) return;
+        const next = {};
+        rows.forEach((r) => { next[r.date] = Number(r.price); });
+        setMap(next);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [carId, fromDate]);
+  return map;
 }

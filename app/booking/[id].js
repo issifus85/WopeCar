@@ -1427,6 +1427,8 @@ export default function BookingDetailScreen() {
         // the renter can keep it and only move the return date. Every other past day stays blocked.
         allowedDates={booking?.startDate ? [parseDateOnly(booking.startDate)] : undefined}
         preserveStartOnEdit
+        carId={car?.id}
+        basePrice={car?.pricePerDay}
         onApply={(start, end) => {
           setEditStart(start);
           setEditEnd(end);
