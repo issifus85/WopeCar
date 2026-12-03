@@ -64,15 +64,20 @@ export function formatDateShort(date) {
  * carId + basePrice: when picking dates for one car (Modify Booking), each open day shows that day's rate under
  * the date - its car_date_prices price, else basePrice - like the admin Availability calendar. Home search has no
  * car, so it passes neither and shows no prices.
+ * isDateBlocked: (day) => true for a day that can't be picked on top of the past-day rule. Defaults to "every Sunday", which
+ * is right for a self-drive trip only: Modify Booking passes isSundayBlockedForCar() for the booking's current rule set (with
+ * a WopeCar driver, or a chauffeur car, Sundays are open), and home search passes () => false because it covers every car.
  */
-export default function DateRangeModal({ visible, onClose, startDate, endDate, onApply, minDate, allowedDates, preserveStartOnEdit, carId, basePrice }) {
+const blockEverySunday = (day) => day.getDay() === 0;
+
+export default function DateRangeModal({ visible, onClose, startDate, endDate, onApply, minDate, allowedDates, preserveStartOnEdit, carId, basePrice, isDateBlocked = blockEverySunday }) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const today = stripTime(new Date());
   const minDay = minDate ? stripTime(minDate) : today;
   const allowed = (allowedDates ?? []).filter(Boolean).map(stripTime);
   const isAllowed = (day) => allowed.some((d) => isSameDay(d, day));
-  const isDayDisabled = (day) => !isAllowed(day) && (day < minDay || day.getDay() === 0);
+  const isDayDisabled = (day) => !isAllowed(day) && (day < minDay || isDateBlocked(day));
   // The calendar can go back as far as the earliest day that can actually be picked.
   const earliest = allowed.reduce((min, d) => (d < min ? d : min), minDay);
   const [viewMonth, setViewMonth] = useState(startDate ? stripTime(startDate) : today);

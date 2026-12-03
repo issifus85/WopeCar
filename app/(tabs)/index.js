@@ -498,6 +498,9 @@ export default function HomeScreen() {
         startDate={startDate}
         endDate={endDate}
         onApply={handleApplyDates}
+        // Search covers every car: chauffeur cars, and self-drive cars booked with a WopeCar driver, are open on Sundays, so the
+        // search calendar doesn't block them. The car's own checkout calendar applies the Sunday rule for the chosen driver option.
+        isDateBlocked={() => false}
       />
 
       <SortModal

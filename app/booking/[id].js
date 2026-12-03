@@ -41,6 +41,7 @@ import LocationSearchModal from '../../components/LocationSearchModal';
 import ConfirmModal from '../../components/ConfirmModal';
 import { resizeImageUrl, CAR_PHOTO_BLURHASH } from '../../utils/imageUrl';
 import { parseDateOnly } from '../../constants/dateUtils';
+import { isSundayBlockedForCar } from '../../services/vendorCalendar';
 
 const CARD_IMAGE_SIZE = 72;
 
@@ -545,8 +546,14 @@ export default function BookingDetailScreen() {
     if (next) setEditReturnLocation(editPickupLocation);
   };
 
+  // Sundays follow the booking's CURRENT rule set (car.drivenBy is effectiveType): closed for self-drive, open with a WopeCar
+  // driver or on a chauffeur car (except a same-day Sunday pickup). The calendar greys these out; this catches a Sunday picked
+  // with the driver on and then left in place after the driver is removed. The booking's own original dates never count.
+  const isNewBlockedSunday = (day, originalIso) => !!day && !!car && toISODate(day) !== originalIso && isSundayBlockedForCar(day, car, new Date());
+  const hasBlockedSunday = isNewBlockedSunday(editStart, booking?.startDate) || isNewBlockedSunday(editEnd, booking?.endDate);
+
   const isEditValid = editStart && editEnd && editPickupTime && editReturnTime
-    && editPickupLocation.trim() && editReturnLocation.trim() && !isBelowMinimum;
+    && editPickupLocation.trim() && editReturnLocation.trim() && !isBelowMinimum && !hasBlockedSunday;
 
   // toISODate (not editStart.toISOString()) - bookings.start_date/end_date
   // are plain `date` columns; a full ISO datetime string parses back a day
@@ -1011,6 +1018,15 @@ export default function BookingDetailScreen() {
                 {car.drivenBy} bookings need at least {minDays} {minDays === 1 ? 'day' : 'days'} - you've selected {days}.
               </Text>
             )}
+            {hasBlockedSunday && (
+              <Text style={styles.warningText}>
+                {car.drivenBy === 'Chauffeur'
+                  ? 'Sunday pickups need at least 24 hours notice. Please choose another date.'
+                  : canChooseDriver
+                    ? 'Self-drive pickups and returns are not available on Sundays. Add a WopeCar driver to keep a Sunday, or choose another date.'
+                    : 'Self-drive pickups and returns are not available on Sundays. Please choose another date.'}
+              </Text>
+            )}
           </View>
 
           <TimeSlotPicker label="Pickup Time" value={editPickupTime} onChange={setEditPickupTime} styles={styles} slots={isChauffeurBooking ? CHAUFFEUR_PICKUP_SLOTS : SELF_DRIVE_SLOTS} />
@@ -1429,6 +1445,8 @@ export default function BookingDetailScreen() {
         preserveStartOnEdit
         carId={car?.id}
         basePrice={car?.pricePerDay}
+        // Sundays follow the booking's current rule set: open with a WopeCar driver or on a chauffeur car, closed for self-drive.
+        isDateBlocked={(day) => (car ? isSundayBlockedForCar(day, car, new Date()) : day.getDay() === 0)}
         onApply={(start, end) => {
           setEditStart(start);
           setEditEnd(end);
