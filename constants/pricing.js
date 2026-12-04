@@ -507,6 +507,26 @@ function pickLengthOfStayTier(tiers, billableDays) {
   return eligible.reduce((best, t) => (t.minDays > best.minDays ? t : best));
 }
 
+// "5% off 14+ days" / "GH₵200 off 7+ days" - a tier's own terms, for the
+// long-trip discount line and the "book longer" hint at checkout.
+export function describeLengthOfStayTier(tier) {
+  const amount = tier.type === 'flat' ? `GH₵${Number(tier.value).toLocaleString('en-GH')}` : `${Number(tier.value)}%`;
+  return `${amount} off ${tier.minDays}+ days`;
+}
+
+// Breakdown label for an applied tier, e.g. "Long-trip discount (5% off 14+ days)".
+export function lengthOfStayLabel(tier) {
+  return tier ? `Long-trip discount (${describeLengthOfStayTier(tier)})` : 'Long-trip discount';
+}
+
+// The next richer tier the trip does NOT reach yet (lowest minDays above
+// billableDays) - for "Book 14+ days to get 5% off".
+export function nextLengthOfStayTier(tiers, billableDays) {
+  const valid = (tiers ?? []).filter((t) => t?.minDays > 0 && Number(t.value) > 0 && billableDays < t.minDays);
+  if (!valid.length) return null;
+  return valid.reduce((best, t) => (t.minDays < best.minDays ? t : best));
+}
+
 function discountAmount(base, discount) {
   if (!discount || !(discount.value > 0)) return 0;
   const amount = discount.type === 'percentage' ? base * (discount.value / 100) : discount.value;

@@ -15,7 +15,10 @@ import {
   calculateRentalPricing,
   WOPECARE_PLANS,
   calculateWopeCareCost,
-  calculateWopeCareDailyRate, applyDriverMode } from '../../constants/pricing';
+  calculateWopeCareDailyRate, applyDriverMode,
+  lengthOfStayLabel,
+  describeLengthOfStayTier,
+  nextLengthOfStayTier } from '../../constants/pricing';
 import { fetchCarById } from '../../services/carsApi';
 import { getDatePriceMap } from '../../services/carPricingApi';
 import { validatePromoCode } from '../../services/promoApi';
@@ -138,6 +141,8 @@ export default function CheckoutSummaryScreen() {
   const rentalCost = pricing?.rentalCost ?? 0;
   const baseRentalCost = pricing?.baseRentalCost ?? 0;
   const hasDiscount = !!pricing && pricing.totalDiscount > 0;
+  // The next long-trip tier this trip doesn't reach yet (e.g. "Book 14+ days to get 5% off").
+  const nextTier = pricing && car ? nextLengthOfStayTier(car.lengthOfStayDiscounts, pricing.billableDays) : null;
   const addonsCost = selectedAddons.reduce((sum, addon) => {
     return sum + (addon.type === 'per_day' ? addon.price * addon.days : addon.price);
   }, 0);
@@ -287,13 +292,24 @@ export default function CheckoutSummaryScreen() {
             </View>
           ))}
 
-          {hasDiscount && (
+          {pricing?.lengthOfStayDiscountAmount > 0 && (
             <View style={styles.costRow}>
-              <Text style={[styles.costLabel, styles.discountLabel]}>
-                {pricing.appliedLengthOfStayTier ? 'Length of trip + listing discount' : 'Listing discount applied'}
-              </Text>
-              <Text style={styles.discountValue}>-{formatCurrency(pricing.totalDiscount, activeCurrency)}</Text>
+              <Text style={[styles.costLabel, styles.discountLabel]}>{lengthOfStayLabel(pricing.appliedLengthOfStayTier)}</Text>
+              <Text style={styles.discountValue}>-{formatCurrency(pricing.lengthOfStayDiscountAmount, activeCurrency)}</Text>
             </View>
+          )}
+
+          {pricing?.blanketDiscountAmount > 0 && (
+            <View style={styles.costRow}>
+              <Text style={[styles.costLabel, styles.discountLabel]}>Listing discount</Text>
+              <Text style={styles.discountValue}>-{formatCurrency(pricing.blanketDiscountAmount, activeCurrency)}</Text>
+            </View>
+          )}
+
+          {!!nextTier && (
+            <Text style={styles.longTripHint}>
+              Book {nextTier.minDays}+ days to get {describeLengthOfStayTier(nextTier).replace(/ off .*$/, '')} off the rental.
+            </Text>
           )}
 
           {selectedAddons.map((addon) => (
@@ -498,6 +514,12 @@ function createStyles(colors) {
   },
   discountLabel: {
     color: colors.success,
+  },
+  longTripHint: {
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    color: colors.success,
+    marginBottom: 8,
   },
   // Indented, lighter sub-lines under "Rental (N days)" itemising rate groups.
   rateLineLabel: {

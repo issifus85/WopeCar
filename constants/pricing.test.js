@@ -3,6 +3,8 @@ import {
   SELF_DRIVE_CYCLE_HOURS,
   CHAUFFEUR_CYCLE_HOURS,
   DEFAULT_GRACE_PERIOD_MINUTES,
+  lengthOfStayLabel,
+  nextLengthOfStayTier,
 } from './pricing';
 
 function hoursFrom(date, hours) {
@@ -434,5 +436,25 @@ describe('hasTripStarted (Terms 5.2 - no refunds once the trip has started)', ()
   });
   it('is false when there is no start date', () => {
     expect(hasTripStarted(null, '9:00 AM', now)).toBe(false);
+  });
+});
+
+describe('long-trip discount labels', () => {
+  const tiers = [
+    { type: 'percentage', value: 2, minDays: 7 },
+    { type: 'percentage', value: 5, minDays: 14 },
+    { type: 'percentage', value: 10, minDays: 28 },
+  ];
+
+  it('labels the applied tier with its terms', () => {
+    expect(lengthOfStayLabel({ type: 'percentage', value: 5, minDays: 14 })).toBe('Long-trip discount (5% off 14+ days)');
+    expect(lengthOfStayLabel(null)).toBe('Long-trip discount');
+  });
+
+  it('finds the next tier the trip does not reach yet', () => {
+    expect(nextLengthOfStayTier(tiers, 3).minDays).toBe(7);
+    expect(nextLengthOfStayTier(tiers, 13).minDays).toBe(14);
+    expect(nextLengthOfStayTier(tiers, 28)).toBeNull();
+    expect(nextLengthOfStayTier([], 5)).toBeNull();
   });
 });
