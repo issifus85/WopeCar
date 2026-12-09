@@ -19,6 +19,7 @@ import FilterModal from '../../components/FilterModal';
 import CarListCard from '../../components/CarListCard';
 import CarTileCard from '../../components/CarTileCard';
 import PromoBanner from '../../components/PromoBanner';
+import LongTripPromoBanner from '../../components/LongTripPromoBanner';
 import IdVerificationReminder from '../../components/IdVerificationReminder';
 import { logSearchCars } from '../../services/analytics';
 
@@ -327,6 +328,8 @@ export default function HomeScreen() {
       </View>
 
       <PromoBanner />
+
+      <LongTripPromoBanner />
 
       <IdVerificationReminder variant="home" style={styles.idReminder} />
 
