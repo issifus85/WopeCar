@@ -18,7 +18,6 @@ import CurrencyModal from '../../components/CurrencyModal';
 import FilterModal from '../../components/FilterModal';
 import CarListCard from '../../components/CarListCard';
 import CarTileCard from '../../components/CarTileCard';
-import PromoBanner from '../../components/PromoBanner';
 import LongTripPromoBanner from '../../components/LongTripPromoBanner';
 import IdVerificationReminder from '../../components/IdVerificationReminder';
 import { logSearchCars } from '../../services/analytics';
@@ -326,8 +325,6 @@ export default function HomeScreen() {
           />
         </TouchableOpacity>
       </View>
-
-      <PromoBanner />
 
       <LongTripPromoBanner />
 
