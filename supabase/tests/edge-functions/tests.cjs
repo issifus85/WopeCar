@@ -142,7 +142,7 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
   const DEFS = [{ name: 'Volta', type: 'per_day', price: 350 }, { name: 'Eastern', type: 'per_day', price: 350 }];
   const baseBooking = () => ({
     id: 'B1', booking_ref: 'WC-T-2', renter_id: 'R', car_id: 'C1', status: 'confirmed', payment_status: 'paid', drive_type: 'Self-drive',
-    start_date: '2026-12-10', end_date: '2026-12-15', pickup_time: '10:00 AM', return_time: '10:00 AM', billable_days: 5,
+    start_date: '2099-12-10', end_date: '2099-12-15', pickup_time: '10:00 AM', return_time: '10:00 AM', billable_days: 5,
     rental_cost: 6818, addons_cost: 1750, addon_names: ['Volta'], addon_days: [5], delivery_fee: 250, security_deposit: 2142, wopecare_total_cost: 540,
     with_driver: false, with_driver_total_cost: 0, with_driver_daily_rate: 0, with_driver_days: null, promo_code: null, promo_discount_amount: 0, total_cost: 11500,
     cars: { name: 'Toyota 4-Runner', drive_type: 'Self-drive' }, renter: { id: 'R', full_name: 'T', email: 't@example.com' },
@@ -165,7 +165,7 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
 
   // 1. shorten 5 -> 3 days, client sends WRONG (stale) totals; server must re-price add-ons (3 days), deposit, total.
   {
-    const r = await runModify({ body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, addonsCost: 1750, deliveryFee: 250, securityDeposit: 2142, wopecareTotalCost: 324, totalCost: 99999, amountCharged: 0 } });
+    const r = await runModify({ body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, addonsCost: 1750, deliveryFee: 250, securityDeposit: 2142, wopecareTotalCost: 324, totalCost: 99999, amountCharged: 0 } });
     // rental 4091 + addons 3*350=1050 -> subtotal 5141 -> deposit 25% = 1285.25 ; total = 4091+1050+250+1285.25+324
     const exp = 4091 + 1050 + 250 + 1285.25 + 324;
     check('shorten 5->3 days: add-on days clamp to 3 and are saved', JSON.stringify(r.booking.addon_days) === '[3]' && r.booking.addons_cost === 1050, JSON.stringify([r.booking.addon_days, r.booking.addons_cost, r.body]));
@@ -175,12 +175,12 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
   }
   // 2. paid renter extends (price goes UP) without any Paystack payment -> 409
   {
-    const r = await runModify({ body: { ...dates('2026-12-10', '2026-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 5000, amountCharged: 0 } });
+    const r = await runModify({ body: { ...dates('2099-12-10', '2099-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 5000, amountCharged: 0 } });
     check('paid increase with no Paystack confirmation is rejected (409)', r.status === 409 && !r.log.updates.some((u) => u.table === 'bookings'), JSON.stringify([r.status, r.body]));
   }
   // 3. same increase, Paystack verified for exactly the difference -> accepted
   {
-    const body = { ...dates('2026-12-10', '2026-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, paystackReference: 'ref1' };
+    const body = { ...dates('2099-12-10', '2099-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, paystackReference: 'ref1' };
     // server total: rental 9545 + addons min(5,7)=5*350=1750 + delivery 250 + deposit 0.25*(9545+1750)=2823.75 + 756
     const serverTotal = 9545 + 1750 + 250 + 2823.75 + 756; const diff = serverTotal - 11500;
     const r = await runModify({ body: { ...body, totalCost: serverTotal, amountCharged: diff }, paystack: { status: true, data: { status: 'success', amount: Math.round(diff * 100) } } });
@@ -192,7 +192,7 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
   // 3c. Paid website change saved by paystack-initialize (pending_booking_modifications) and applied by reference only - the renter's
   //     browser lost it (paid on another device / closed the tab), or paystack-webhook applies it on their behalf. Booking 8392 case.
   {
-    const ext = { ...dates('2026-12-10', '2026-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756 };
+    const ext = { ...dates('2099-12-10', '2099-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756 };
     const serverTotal = 9545 + 1750 + 250 + 2823.75 + 756; const diff = Math.round((serverTotal - 11500) * 100) / 100;
     const paid = { status: true, data: { status: 'success', amount: Math.round(diff * 100) } };
     async function runPending({ body, headers = {}, callerId = 'R', pending = {}, mods = [], paystack = paid }) {
@@ -211,7 +211,7 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
     }
     const r = await runPending({ body: { pendingReference: 'ps_mod' } });
     const p0 = r.tables.pending_booking_modifications[0];
-    check('a paid change saved on the server is applied from its payment reference alone', r.status === 200 && r.tables.bookings[0].end_date === '2026-12-17' && r.tables.bookings[0].total_cost === serverTotal, JSON.stringify([r.status, r.body]));
+    check('a paid change saved on the server is applied from its payment reference alone', r.status === 200 && r.tables.bookings[0].end_date === '2099-12-17' && r.tables.bookings[0].total_cost === serverTotal, JSON.stringify([r.status, r.body]));
     check('...the change is recorded with that payment and marked applied', r.tables.booking_modifications.some((m) => m.payment_ref === 'ps_mod' && m.amount_charged === diff) && !!p0.applied_at && !p0.last_error, JSON.stringify([r.tables.booking_modifications, p0]));
     const again = await runPending({ body: { pendingReference: 'ps_mod' }, mods: [{ id: 'M1', booking_id: 'B1', payment_ref: 'ps_mod' }] });
     check('the same payment can not apply the change twice (callback + webhook)', again.status === 200 && again.body.alreadyApplied && !again.log.updates.some((u) => u.table === 'bookings'), JSON.stringify([again.status, again.body]));
@@ -220,7 +220,7 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
     const busy = await runPending({ body: { pendingReference: 'ps_mod' }, pending: { claimed_at: new Date().toISOString() } });
     check('a change another caller is applying right now is not applied a second time', busy.status === 200 && busy.body.inProgress && !busy.log.updates.some((u) => u.table === 'bookings'), JSON.stringify([busy.status, busy.body]));
     const hook = await runPending({ body: { pendingReference: 'ps_mod', actAsUserId: 'R' }, headers: { 'x-cron-secret': 'internal-secret' }, callerId: null });
-    check('paystack-webhook (internal secret) applies it for the renter who never came back', hook.status === 200 && hook.tables.bookings[0].end_date === '2026-12-17' && hook.tables.booking_modifications[0]?.modified_by === 'R', JSON.stringify([hook.status, hook.body]));
+    check('paystack-webhook (internal secret) applies it for the renter who never came back', hook.status === 200 && hook.tables.bookings[0].end_date === '2099-12-17' && hook.tables.booking_modifications[0]?.modified_by === 'R', JSON.stringify([hook.status, hook.body]));
     const forged = await runPending({ body: { pendingReference: 'ps_mod', actAsUserId: 'R' }, headers: { 'x-cron-secret': 'wrong' }, callerId: 'X' });
     check('acting for a renter without the internal secret is refused (401)', forged.status === 401 && !forged.log.updates.some((u) => u.table === 'bookings'), JSON.stringify([forged.status, forged.body]));
     const stranger = await runPending({ body: { pendingReference: 'ps_mod' }, callerId: 'X' });
@@ -231,34 +231,34 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
   }
   // 4. client claims a tiny rental on a paid booking (tamper) -> rejected by the rental floor
   {
-    const r = await runModify({ body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 100, wopecareTotalCost: 324, totalCost: 100, amountCharged: 0 } });
+    const r = await runModify({ body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 100, wopecareTotalCost: 324, totalCost: 100, amountCharged: 0 } });
     check('tampered tiny rental is rejected (400)', r.status === 400, JSON.stringify([r.status, r.body]));
   }
   // 5. promo: percentage promo is re-priced against the new base; deleted promo code keeps the stored discount
   {
     const mk = () => { const b = baseBooking(); b.promo_code = 'TEN'; b.promo_discount_amount = 856.8; b.total_cost = 11500 - 856.8; return b; };
-    const r = await runModify({ booking: mk(), body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 }, promos: [{ code: 'TEN', discount_type: 'percentage', discount_value: 10 }] });
+    const r = await runModify({ booking: mk(), body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 }, promos: [{ code: 'TEN', discount_type: 'percentage', discount_value: 10 }] });
     check('promo 10% re-priced on rental + add-ons (4091+1050 -> 514.1)', r.booking.promo_discount_amount === 514.1, String(r.booking.promo_discount_amount));
-    const r2 = await runModify({ booking: mk(), body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 }, promos: [] });
+    const r2 = await runModify({ booking: mk(), body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 }, promos: [] });
     check('promo code deleted after use: the booking keeps its discount (856.80) instead of losing it', r2.booking.promo_discount_amount === 856.8, String(r2.booking.promo_discount_amount));
   }
   // 6. car re-labelled Chauffeur later must not change a self-drive booking (25% deposit, delivery fee stay)
   {
     const b = baseBooking(); b.cars = { name: 'x', drive_type: 'Chauffeur' };
-    const r = await runModify({ booking: b, body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
+    const r = await runModify({ booking: b, body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
     check('self-drive booking on a car later labelled Chauffeur keeps delivery 250 and the 25% deposit', r.booking.delivery_fee === 250 && r.booking.security_deposit === 1285.25, JSON.stringify([r.booking.delivery_fee, r.booking.security_deposit]));
   }
   // 7. driver for every day follows the new trip length when the client does not send a driver choice (the WC-2026-1570 case)
   {
     const b = baseBooking(); b.with_driver = true; b.with_driver_daily_rate = 300; b.with_driver_total_cost = 600; b.with_driver_days = null; b.delivery_fee = 0; b.security_deposit = 500; b.addon_names = []; b.addon_days = []; b.addons_cost = 0; b.wopecare_total_cost = 0; b.rental_cost = 2400; b.billable_days = 2; b.total_cost = 3500;
-    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2026-12-10', '2026-12-14'), billableDays: 4, rentalCost: 4800, totalCost: 5400, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1200, regional_addons: DEFS } });
+    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2099-12-10', '2099-12-14'), billableDays: 4, rentalCost: 4800, totalCost: 5400, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1200, regional_addons: DEFS } });
     check('extending a trip with a driver for every day re-prices the driver to 4 days (1200), not the old 600', r.booking.with_driver_total_cost === 1200 && r.booking.total_cost === 4800 + 1200 + 500, JSON.stringify([r.booking.with_driver_total_cost, r.booking.total_cost]));
   }
   // 7b. ADD a driver to a plain self-drive booking: the whole booking switches to chauffeur rules (stored as drive_type 'Chauffeur'): driver
   // covers every billed 12-hour unit, no delivery fee, flat GHS 500 deposit. (The client has already counted 12-hour units: 4 here.)
   {
     const b = baseBooking(); b.addon_names = []; b.addon_days = []; b.addons_cost = 0; b.wopecare_total_cost = 0; b.delivery_fee = 250; b.security_deposit = 1000; b.rental_cost = 4000; b.billable_days = 4; b.total_cost = 4000 + 250 + 1000;
-    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2026-12-10', '2026-12-12'), billableDays: 5, rentalCost: 5000, wopecareTotalCost: 0, withDriver: true, withDriverTotalCost: 1500, totalCost: 7000, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1000, regional_addons: DEFS } });
+    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2099-12-10', '2099-12-12'), billableDays: 5, rentalCost: 5000, wopecareTotalCost: 0, withDriver: true, withDriverTotalCost: 1500, totalCost: 7000, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1000, regional_addons: DEFS } });
     check('adding a driver switches the booking to chauffeur rules (drive_type, no delivery, GHS 500 deposit, driver = units x rate, days null)',
       r.status === 200 && r.booking.drive_type === 'Chauffeur' && r.booking.delivery_fee === 0 && r.booking.security_deposit === 500 && r.booking.with_driver === true
       && r.booking.with_driver_total_cost === 1500 && r.booking.with_driver_days === null && r.booking.total_cost === 5000 + 1500 + 500, JSON.stringify([r.status, r.body, r.booking.drive_type, r.booking.delivery_fee, r.booking.security_deposit, r.booking.with_driver_total_cost, r.booking.total_cost]));
@@ -266,7 +266,7 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
   // 7c. REMOVE the driver from a chauffeur-rules (driver) booking: back to self-drive rules - delivery fee and the 25% deposit return.
   {
     const b = baseBooking(); b.drive_type = 'Chauffeur'; b.cars = { name: 'x', drive_type: 'Self-drive' }; b.with_driver = true; b.with_driver_daily_rate = 300; b.with_driver_total_cost = 1200; b.with_driver_days = null; b.delivery_fee = 0; b.security_deposit = 500; b.addon_names = []; b.addon_days = []; b.addons_cost = 0; b.wopecare_total_cost = 0; b.rental_cost = 4000; b.billable_days = 4; b.total_cost = 5700;
-    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2026-12-10', '2026-12-14'), billableDays: 4, rentalCost: 4000, wopecareTotalCost: 0, withDriver: false, withDriverTotalCost: 0, totalCost: 1, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1000, regional_addons: DEFS } });
+    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2099-12-10', '2099-12-14'), billableDays: 4, rentalCost: 4000, wopecareTotalCost: 0, withDriver: false, withDriverTotalCost: 0, totalCost: 1, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1000, regional_addons: DEFS } });
     check('removing the driver returns the booking to self-drive rules (drive_type, delivery 250, 25% deposit, no driver cost)',
       r.status === 200 && r.booking.drive_type === 'Self-drive' && r.booking.delivery_fee === 250 && r.booking.security_deposit === 1000 && r.booking.with_driver === false && r.booking.with_driver_total_cost === 0 && r.booking.total_cost === 4000 + 250 + 1000,
       JSON.stringify([r.status, r.body, r.booking.drive_type, r.booking.delivery_fee, r.booking.security_deposit, r.booking.with_driver_total_cost, r.booking.total_cost]));
@@ -274,13 +274,13 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
   // 7d. Extending a driver-rules booking without the client restating the driver (an older app build): the driver still covers every NEW unit.
   {
     const b = baseBooking(); b.drive_type = 'Chauffeur'; b.cars = { name: 'x', drive_type: 'Self-drive' }; b.with_driver = true; b.with_driver_daily_rate = 300; b.with_driver_total_cost = 600; b.with_driver_days = null; b.delivery_fee = 0; b.security_deposit = 500; b.addon_names = []; b.addon_days = []; b.addons_cost = 0; b.wopecare_total_cost = 0; b.rental_cost = 2000; b.billable_days = 2; b.total_cost = 3100;
-    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 4, rentalCost: 4000, totalCost: 1, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1000, regional_addons: DEFS } });
+    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 4, rentalCost: 4000, totalCost: 1, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1000, regional_addons: DEFS } });
     check('extending a driver-rules booking re-prices the driver over the new 4 units (1200) and keeps chauffeur rules', r.booking.with_driver_total_cost === 1200 && r.booking.drive_type === 'Chauffeur' && r.booking.delivery_fee === 0 && r.booking.total_cost === 4000 + 1200 + 500, JSON.stringify([r.booking.with_driver_total_cost, r.booking.drive_type, r.booking.total_cost]));
   }
   // 7e. A genuine chauffeur CAR booking is untouched by the driver switch.
   {
     const b = baseBooking(); b.drive_type = 'Chauffeur'; b.cars = { name: 'x', drive_type: 'Chauffeur' }; b.delivery_fee = 0; b.security_deposit = 500; b.addon_names = []; b.addon_days = []; b.addons_cost = 0; b.wopecare_total_cost = 0; b.rental_cost = 3600; b.billable_days = 2; b.total_cost = 4100;
-    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2026-12-10', '2026-12-10'), billableDays: 3, rentalCost: 5400, withDriver: true, totalCost: 1, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1800, regional_addons: DEFS } });
+    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2099-12-10', '2099-12-10'), billableDays: 3, rentalCost: 5400, withDriver: true, totalCost: 1, amountCharged: 0 }, car: { id: 'C1', price_per_day: 1800, regional_addons: DEFS } });
     check('a chauffeur car booking stays chauffeur with no separate driver charge', r.booking.drive_type === 'Chauffeur' && r.booking.with_driver_total_cost === 0 && r.booking.total_cost === 5400 + 500, JSON.stringify([r.booking.drive_type, r.booking.with_driver_total_cost, r.booking.total_cost]));
   }
   // 11. Terms 5.2: a renter shortening a trip that has ALREADY STARTED keeps the charges - dates change, total/billable days/payout do not
@@ -293,12 +293,12 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
     check('...the renter notification says no refund applies for unused days', (r.tables.notifications.find((n) => n.type === 'booking_modified')?.body ?? '').includes('not refunded or credited'), JSON.stringify(r.tables.notifications));
     const a = await runModify({ booking: started(), body: shorten, callerId: 'A' });
     check('staff can still deliberately reduce a booking that has started (admin override)', a.status === 200 && a.booking.total_cost < 11500 && !a.body.chargesHeld, JSON.stringify([a.status, a.booking.total_cost]));
-    const before = await runModify({ booking: baseBooking(), body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
+    const before = await runModify({ booking: baseBooking(), body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
     check('shortening BEFORE the trip starts still re-prices normally', before.status === 200 && before.booking.total_cost < 11500 && !before.body.chargesHeld, JSON.stringify([before.status, before.booking.total_cost]));
   }
   // 12. Travel add-ons (destinations) can be changed with a modification (Nov 13 2026). Base booking: 5 days, Volta x5 (1750).
   {
-    const same = { ...dates('2026-12-10', '2026-12-15'), billableDays: 5, rentalCost: 6818, wopecareTotalCost: 540 };
+    const same = { ...dates('2099-12-10', '2099-12-15'), billableDays: 5, rentalCost: 6818, wopecareTotalCost: 540 };
     // add Eastern for 2 days, same dates: +700 add-ons, deposit 25% of (6818+2450)=2317 ; increase must be paid
     const exp = 6818 + 2450 + 250 + 2317 + 540; const diff = Math.round((exp - 11500) * 100) / 100;
     const add = await runModify({ body: { ...same, addons: [{ name: 'Volta', days: 5 }, { name: 'Eastern', days: 2 }], totalCost: exp, amountCharged: diff, paystackReference: 'p_add' }, paystack: { status: true, data: { status: 'success', amount: Math.round(diff * 100) } } });
@@ -319,33 +319,33 @@ async function runCancel({ pickup, total = 3000, deposit = 600, status = 'pendin
     check('a started trip can drop a destination: names saved, charges stay as paid', drop.status === 200 && JSON.stringify(drop.booking.addon_names) === '[]' && drop.booking.total_cost === 11500, JSON.stringify([drop.status, drop.body, drop.booking.addon_names, drop.booking.total_cost]));
   }
   // 8. a stranger cannot modify; a cancelled booking cannot be modified
-  { const r = await runModify({ callerId: 'S', body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, totalCost: 1 } }); check('a stranger cannot modify (403)', r.status === 403, JSON.stringify([r.status, r.body])); }
-  { const b = baseBooking(); b.status = 'cancelled'; const r = await runModify({ booking: b, body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, totalCost: 1 } }); check('a cancelled booking cannot be modified (400)', r.status === 400, JSON.stringify([r.status, r.body])); }
+  { const r = await runModify({ callerId: 'S', body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, totalCost: 1 } }); check('a stranger cannot modify (403)', r.status === 403, JSON.stringify([r.status, r.body])); }
+  { const b = baseBooking(); b.status = 'cancelled'; const r = await runModify({ booking: b, body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, totalCost: 1 } }); check('a cancelled booking cannot be modified (400)', r.status === 400, JSON.stringify([r.status, r.body])); }
   // 9. staff (admin) can lower/raise without payment
-  { const r = await runModify({ callerId: 'A', body: { ...dates('2026-12-10', '2026-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 1, amountCharged: 0 } }); check('admin can raise a paid booking without a Paystack charge (balance collected separately)', r.status === 200, JSON.stringify([r.status, r.body])); }
+  { const r = await runModify({ callerId: 'A', body: { ...dates('2099-12-10', '2099-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 1, amountCharged: 0 } }); check('admin can raise a paid booking without a Paystack charge (balance collected separately)', r.status === 200, JSON.stringify([r.status, r.body])); }
 
   // 10. balance due: staff raise a paid booking with no payment -> the shortfall becomes bookings.balance_due and the renter is told
   {
-    const r = await runModify({ callerId: 'A', body: { ...dates('2026-12-10', '2026-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 1, amountCharged: 0 } });
+    const r = await runModify({ callerId: 'A', body: { ...dates('2099-12-10', '2099-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 1, amountCharged: 0 } });
     const serverTotal = 9545 + 1750 + 250 + 2823.75 + 756; const diff = Math.round((serverTotal - 11500) * 100) / 100;
     check('staff raising a paid booking records the difference as balance_due', r.status === 200 && r.booking.balance_due === diff && r.body.balanceDue === diff, JSON.stringify([r.status, r.booking.balance_due, diff]));
     const note = r.tables.notifications.find((n) => n.type === 'booking_modified');
     check('the renter notification says a balance is due, with the amount', !!note && note.title.includes('balance due') && note.body.includes('Balance due'), JSON.stringify(note));
   }
   {
-    const r = await runModify({ callerId: 'A', body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
+    const r = await runModify({ callerId: 'A', body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
     check('staff lowering a paid booking leaves no balance due', r.status === 200 && !(r.booking.balance_due > 0), JSON.stringify([r.status, r.booking.balance_due]));
   }
   {
     // an existing balance is reduced by a later reduction, never below zero
     const b = baseBooking(); b.balance_due = 400;
-    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2026-12-10', '2026-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
+    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2099-12-10', '2099-12-13'), billableDays: 3, rentalCost: 4091, wopecareTotalCost: 324, totalCost: 1, amountCharged: 0 } });
     check('a later reduction takes an existing balance back down (never below 0)', r.booking.balance_due === 0, String(r.booking.balance_due));
   }
   {
     // a booking that is not paid yet never gets a balance (they pay the full new total when they pay)
     const b = baseBooking(); b.payment_status = 'unpaid'; b.status = 'pending';
-    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2026-12-10', '2026-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 1, amountCharged: 0 } });
+    const r = await runModify({ booking: b, callerId: 'A', body: { ...dates('2099-12-10', '2099-12-17'), billableDays: 7, rentalCost: 9545, wopecareTotalCost: 756, totalCost: 1, amountCharged: 0 } });
     check('an unpaid booking never gets a balance due', r.status === 200 && !(r.booking.balance_due > 0), JSON.stringify([r.status, r.booking.balance_due]));
   }
 

@@ -308,7 +308,8 @@ export default function CheckoutFormScreen() {
           <TextInput style={[styles.input, showFieldErrors && !address.trim() && styles.inputError]} value={address} onChangeText={setAddress} placeholder="Street address, city" placeholderTextColor={colors.textSubtle} />
         </View>
 
-        <Text style={styles.sectionTitle}>Driver's License or ID (for Chauffeur)</Text>
+        <Text style={[styles.sectionTitle, styles.sectionTitleWithHint]}>Driver's License or ID (for Chauffeur)</Text>
+        <Text style={styles.sectionHint}>Valid Ghanaian License for Residents & International Drivers' Permit for Non-residents</Text>
         <DocumentUploadTile label="License - Front" value={licenseFront} disabled={isPicking} error={showFieldErrors && !licenseFront} onPick={() => setPickerField('licenseFront')} styles={styles} colors={colors} />
         <DocumentUploadTile label="License - Back" value={licenseBack} disabled={isPicking} error={showFieldErrors && !licenseBack} onPick={() => setPickerField('licenseBack')} styles={styles} colors={colors} />
 
@@ -357,6 +358,16 @@ function createStyles(colors) {
       fontSize: 16,
       color: colors.textPrimary,
       marginTop: 8,
+      marginBottom: 14,
+    },
+    sectionTitleWithHint: {
+      marginBottom: 4,
+    },
+    sectionHint: {
+      fontFamily: FONTS.regular,
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.textMuted,
       marginBottom: 14,
     },
     row: {
