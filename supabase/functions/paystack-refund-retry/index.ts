@@ -7,7 +7,11 @@
 //
 // That is what this closes. cancel-booking now writes what is still owed (bookings.refund_owed) and
 // the transactions it comes out of (bookings.refund_plan) - see migration 0179 - and this sweep
-// works through that queue every 15 minutes until it is empty.
+// works through that queue (cron every 15 minutes, each booking at most once an hour) until it is
+// empty - but only for DEFAULT_RETRY_WINDOW_DAYS (3) after the cancellation (Yusif, Dec 11: 3 days). After
+// that the automatic retry stops (refund_owed is cleared, so nothing can send it later by surprise),
+// finance and support are emailed, and the refund stays open on the admin Refunds page (booking_refunds,
+// migration 0200) until someone records the manual refund there.
 //
 // The most common reason a refund is refused is the one that caused the two live misses on
 // 2026-11-19: Paystack funds refunds out of the account's available balance, which was GH₵0.78
@@ -54,6 +58,8 @@ function jsonResponse(body: unknown, status = 200) {
 const DEFAULT_MIN_AGE_MINUTES = 60;
 /** How many bookings to work through in one run - the queue is normally empty, this is a safety rail. */
 const MAX_PER_RUN = 25;
+/** Stop retrying through Paystack this many days after the cancellation (app_settings refund_retry_days overrides). */
+const DEFAULT_RETRY_WINDOW_DAYS = 3;
 /** From this many attempts on, a still-unpaid refund is escalated to the team by email. */
 const RETRY_ALERT_ATTEMPTS = 3;
 
@@ -96,7 +102,7 @@ Deno.serve(async (req) => {
 
     let query = admin
       .from('bookings')
-      .select('id, booking_ref, refund_owed, refund_plan, refund_attempts, refund_last_attempt_at, payment_status, refund_amount')
+      .select('id, booking_ref, refund_owed, refund_plan, refund_error, refund_attempts, refund_last_attempt_at, payment_status, refund_amount')
       .gt('refund_owed', 0)
       .order('refund_last_attempt_at', { ascending: true, nullsFirst: true })
       .limit(MAX_PER_RUN);
@@ -119,11 +125,43 @@ Deno.serve(async (req) => {
     const settled: Outcome[] = [];
     const stillOwed: Outcome[] = [];
     const escalate: { ref: string; owed: number; attempts: number; error: string | null }[] = [];
+    const expired: { ref: string; owed: number; attempts: number; error: string | null }[] = [];
+
+    // When each refund's cancellation happened (booking_refunds, migration 0200). A booking with no
+    // row there (0200 not applied yet) is treated as inside the window, i.e. retried as before.
+    const { data: windowSetting } = await admin.from('app_settings').select('value').eq('key', 'refund_retry_days').maybeSingle();
+    const windowDays = Number.isFinite(Number(windowSetting?.value)) && Number(windowSetting?.value) > 0
+      ? Number(windowSetting?.value)
+      : DEFAULT_RETRY_WINDOW_DAYS;
+    const { data: ledgerRows } = await admin
+      .from('booking_refunds')
+      .select('booking_id, cancelled_at')
+      .in('booking_id', owing.map((b) => b.id));
+    const cancelledAt = new Map((ledgerRows ?? []).map((r: { booking_id: string; cancelled_at: string }) => [r.booking_id, r.cancelled_at]));
+    const windowEndsAt = (bookingId: string) => {
+      const at = cancelledAt.get(bookingId);
+      return at ? new Date(at).getTime() + windowDays * 24 * 3600 * 1000 : Infinity;
+    };
 
     for (const booking of owing) {
       const owed = Number(booking.refund_owed);
       const parts: RefundPart[] = readRefundPlan(booking.refund_plan);
       const paidOffPaystack = parts.length > 0 && parts.every((p) => !p.ref);
+
+      // Past the retry window: stop asking Paystack and hand it to a person. The refund stays open on
+      // the admin Refunds page (the ledger keeps what is due); only the automatic retry is switched off.
+      if (Date.now() > windowEndsAt(booking.id)) {
+        const why = `Automatic Paystack retry stopped ${windowDays} days after cancellation. Refund it by hand, then record it on the admin Refunds page.`;
+        if (!dryRun) {
+          await admin
+            .from('bookings')
+            .update({ refund_owed: 0, refund_plan: null, refund_error: why, refund_last_attempt_at: new Date().toISOString() })
+            .eq('id', booking.id);
+          expired.push({ ref: booking.booking_ref, owed, attempts: Number(booking.refund_attempts), error: booking.refund_error ?? null });
+        }
+        stillOwed.push({ booking_ref: booking.booking_ref, owed_before: owed, processed: 0, owed_after: owed, settled: false, error: why });
+        continue;
+      }
 
       if (dryRun) {
         (owed > 0 ? stillOwed : settled).push({
@@ -202,15 +240,26 @@ Deno.serve(async (req) => {
         admin,
         'refund_stuck',
         `${escalate.length} cancellation refund${escalate.length === 1 ? '' : 's'} still not paid - GH₵${total.toFixed(2)}`,
-        `${escalate.length} cancelled booking${escalate.length === 1 ? ' has a refund' : 's have refunds'} that Paystack keeps refusing, GH₵${total.toFixed(2)} owed to renters in total. The most common cause is the Paystack balance: refunds are funded from the available balance, so a top-up usually clears the whole queue by itself. Everything here is retried automatically every 15 minutes.`,
+        `${escalate.length} cancelled booking${escalate.length === 1 ? ' has a refund' : 's have refunds'} that Paystack keeps refusing, GH₵${total.toFixed(2)} owed to renters in total. The most common cause is the Paystack balance: refunds are funded from the available balance, so a top-up usually clears the whole queue by itself. Each one is retried about once an hour until ${windowDays} days after its cancellation, then left for a manual refund.`,
         escalate.map((e) => `${e.ref}: GH₵${e.owed.toFixed(2)} owed after ${e.attempts} attempt${e.attempts === 1 ? '' : 's'} — ${e.error ?? 'unknown error'}`).join('\n')
+      );
+    }
+
+    if (!dryRun && expired.length > 0) {
+      const total = expired.reduce((sum, e) => sum + e.owed, 0);
+      await raisePaymentAlert(
+        admin,
+        'refund_retry_expired',
+        `${expired.length} refund${expired.length === 1 ? '' : 's'} to settle by hand - GH₵${total.toFixed(2)}`,
+        `Paystack did not accept ${expired.length === 1 ? 'this refund' : 'these refunds'} within ${windowDays} days of the cancellation, so the automatic retry has stopped. Send the money by bank transfer or mobile money (or from the Paystack dashboard), then use "Record refund" on admin.wopecar.com > Bookings > Refunds so it shows as completed.`,
+        expired.map((e) => `${e.ref}: GH₵${e.owed.toFixed(2)} still owed after ${e.attempts} attempt${e.attempts === 1 ? '' : 's'} — last error: ${e.error ?? 'unknown'}`).join('\n')
       );
     }
 
     if (settled.length > 0 || escalate.length > 0) {
       console.log(`paystack-refund-retry (${caller === 'cron' ? 'cron' : `admin ${caller}`}): settled ${settled.length}, still owed ${stillOwed.length}`);
     }
-    return jsonResponse({ dryRun, scanned: owing.length, settled, stillOwed, escalated: escalate.length });
+    return jsonResponse({ dryRun, scanned: owing.length, settled, stillOwed, escalated: escalate.length, retryStopped: expired.length });
   } catch (e) {
     console.error(`paystack-refund-retry error: ${e instanceof Error ? e.message : e}`);
     return jsonResponse({ error: e instanceof Error ? e.message : 'Unexpected error.' }, 500);
