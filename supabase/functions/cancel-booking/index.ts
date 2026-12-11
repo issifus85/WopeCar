@@ -155,7 +155,7 @@ Deno.serve(async (req) => {
       refundError = attempt.error;
       refundProcessed = refundAmount > 0 && attempt.remaining <= 0.01;
       // Anything Paystack would not take is remembered rather than lost with the HTTP response.
-      // paystack-refund-retry works through this every 15 minutes and escalates by email if it
+      // paystack-refund-retry retries this hourly for 3 days after cancellation and escalates by email if it
       // stays stuck; the admin's Refunds Outstanding page shows it the whole time.
       refundOwed = refundProcessed ? 0 : attempt.remaining;
       refundPlan = refundProcessed ? [] : attempt.remainingParts;
@@ -191,7 +191,7 @@ Deno.serve(async (req) => {
         adminClient,
         'refund_not_processed',
         `refund of GH₵${refundOwed.toFixed(2)} could not be paid - ${booking.booking_ref}`,
-        `Booking ${booking.booking_ref} was cancelled by ${isAdmin ? 'WopeCar Support' : isOwner ? 'the renter' : 'the vendor'} and GH₵${refundOwed.toFixed(2)} is owed to the renter, but Paystack would not process it. It is now in the automatic retry queue (every 15 minutes) and on the Refunds Outstanding page in the admin. If the cause is the Paystack balance - refunds are funded from the available balance - a top-up clears it with no further action.`,
+        `Booking ${booking.booking_ref} was cancelled by ${isAdmin ? 'WopeCar Support' : isOwner ? 'the renter' : 'the vendor'} and GH₵${refundOwed.toFixed(2)} is owed to the renter, but Paystack would not process it. Paystack is asked again about once an hour for the next 3 days; after that it has to be refunded by hand and recorded under Bookings > Refunds in the admin. If the cause is the Paystack balance - refunds are funded from the available balance - a top-up within 3 days clears it with no further action.`,
         refundError ?? undefined
       );
     }

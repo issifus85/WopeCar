@@ -11,6 +11,10 @@ import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const THROTTLE_MS = 6 * 60 * 60 * 1000;
 
+// Refund alerts (kinds starting with "refund_": refused, stuck, retry window over, not recorded) also go to finance, who
+// settle refunds by hand when the Paystack balance is short. Every other payment alert stays with support only (Yusif, Dec 11).
+const REFUND_ALERT_EXTRA_RECIPIENTS = ['finance@wopecar.com'];
+
 function escapeHtml(value: unknown) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 }
@@ -49,14 +53,17 @@ export async function raisePaymentAlert(
     const resendApiKey = Deno.env.get('RESEND_API_KEY');
     if (!resendApiKey) return;
     const { data: supportSetting } = await supabase.from('app_settings').select('value').eq('key', 'support_email').maybeSingle();
-    const to = typeof supportSetting?.value === 'string' && supportSetting.value ? supportSetting.value : 'support@wopecar.com';
+    const support = typeof supportSetting?.value === 'string' && supportSetting.value ? supportSetting.value : 'support@wopecar.com';
+    const to = kind.startsWith('refund_')
+      ? Array.from(new Set([support, ...REFUND_ALERT_EXTRA_RECIPIENTS]))
+      : [support];
 
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${resendApiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         from: 'WopeCar Alerts <bookings@wopecar.com>',
-        to: [to],
+        to,
         subject: `Action needed: ${subject}`,
         html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#16232A">
           <h2 style="color:#154B59;margin:0 0 12px">${escapeHtml(subject)}</h2>
