@@ -432,7 +432,7 @@ export function InboxProvider({ children }) {
   // through to conversationsApi.sendMessage. `text` may be empty when an
   // attachment carries the whole message (no caption) - the trimmed-empty
   // early-return below only applies when there's no attachment either.
-  const sendMessage = useCallback((conversationId, text, attachment = null) => {
+  const sendMessage = useCallback((conversationId, text, attachment = null, replyToId = null) => {
     const trimmed = text.trim();
     if (!trimmed && !attachment) return;
     const now = new Date().toISOString();
@@ -449,6 +449,7 @@ export function InboxProvider({ children }) {
         attachmentType: attachment?.type ?? null,
         attachmentUrl: attachment?.url ?? null,
         attachmentMeta: attachment?.meta ?? null,
+        replyToId: replyToId ?? null,
         createdAt: now,
       };
       setServerMessagesByConversationId((prev) => ({
@@ -460,7 +461,7 @@ export function InboxProvider({ children }) {
       // handleSend, via each screen's onSend/onAttach - can catch a real
       // failure and tell the user, instead of the message just silently
       // vanishing with the optimistic bubble.
-      return conversationsApi.sendMessage(rawId, trimmed || null, attachment)
+      return conversationsApi.sendMessage(rawId, trimmed || null, attachment, replyToId)
         .then((confirmed) => {
           // Swap the optimistic placeholder for the real, server-assigned
           // message as soon as the send confirms, rather than waiting for
@@ -524,6 +525,7 @@ export function InboxProvider({ children }) {
           attachmentType: m.attachmentType ?? null,
           attachmentUrl: m.attachmentUrl ?? null,
           attachmentMeta: m.attachmentMeta ?? null,
+          replyToId: m.replyToId ?? null,
           createdAt: m.createdAt,
           // Was hardcoded null - list_conversation_messages now returns a
           // real read_at timestamp (migration 0066_chat_attachments) for

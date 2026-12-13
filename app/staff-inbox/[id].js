@@ -95,15 +95,15 @@ export default function StaffConversationScreen() {
   // Returned (not fire-and-forget) so MessageThread's handleSend/handleAttach
   // can catch a real failure and show it, instead of a send failing with no
   // feedback at all - previously the .catch(() => {}) here swallowed it.
-  const handleSend = (text, attachment = null) => {
-    return conversationsApi.sendMessage(id, text || null, attachment)
+  const handleSend = (text, attachment = null, replyToId = null) => {
+    return conversationsApi.sendMessage(id, text || null, attachment, replyToId)
       .then(() => {
         loadMessages();
         loadMeta();
       });
   };
 
-  const handleAttach = async (kind) => {
+  const handleAttach = async (kind, replyToId = null) => {
     let attachment = null;
     if (kind === 'camera' || kind === 'library') {
       attachment = await pickAndUploadChatImage(id, kind);
@@ -112,7 +112,7 @@ export default function StaffConversationScreen() {
     } else if (kind === 'location') {
       attachment = await getCurrentLocationForChat();
     }
-    if (attachment) await handleSend('', attachment);
+    if (attachment) await handleSend('', attachment, replyToId);
   };
 
   // Fleet Officer: the officer's profile photo next to their messages (same as the renter's chat). Refreshed with the messages.
@@ -136,6 +136,7 @@ export default function StaffConversationScreen() {
     attachmentType: m.attachmentType ?? null,
     attachmentUrl: m.attachmentUrl ?? null,
     attachmentMeta: m.attachmentMeta ?? null,
+    replyToId: m.replyToId ?? null,
     createdAt: m.createdAt,
     readAt: m.readAt ?? null,
     isRead: !!m.isRead,
@@ -194,7 +195,7 @@ export default function StaffConversationScreen() {
 
       <MessageThread
         messages={threadMessages}
-        onSend={handleSend}
+        onSend={(text, replyToId) => handleSend(text, null, replyToId)}
         onAttach={handleAttach}
         pinnedSummary={conversation.pinnedSummary}
         emptyStateText="No messages yet."
