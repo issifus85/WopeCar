@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet, Text, View, FlatList, TextInput, TouchableOpacity, Platform, Modal, Pressable, ActivityIndicator, Linking, PixelRatio,
-  KeyboardAvoidingView,
+  KeyboardAvoidingView, Animated, PanResponder,
 } from 'react-native';
 import {
   AndroidSoftInputModes, KeyboardController, useGenericKeyboardHandler,
@@ -21,6 +21,36 @@ import { resizeImageUrl, CAR_PHOTO_BLURHASH } from '../utils/imageUrl';
 const ATTACHMENT_WIDTH = 200;
 const ATTACHMENT_HEIGHT = 150;
 const SENDER_AVATAR_SIZE = 22;
+
+// WhatsApp-style replies (migration 0201). Only messages saved on the server (uuid ids) can be replied to: not a bubble that is
+// still sending, and not the old on-device-only inbox messages.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function canReplyTo(message) {
+  return !!message && typeof message.id === 'string' && UUID_RE.test(message.id) && !message.isSending;
+}
+
+const SWIPE_REPLY_DISTANCE = 60;   // drag this far right and let go to reply
+const SWIPE_MAX = 80;
+const HIGHLIGHT_MS = 1600;
+
+// One-line summary of a message for a quote: its text, or what the attachment is.
+export function quotePreviewText(message) {
+  if (!message) return '';
+  const text = (message.text || message.body || '').trim();
+  if (text) return text.replace(/\s+/g, ' ');
+  switch (message.attachmentType) {
+    case 'image': return '📷 Photo';
+    case 'document': return `📎 ${message.attachmentMeta?.filename || 'Document'}`;
+    case 'location': return '📍 Location';
+    default: return 'Message';
+  }
+}
+
+export function quoteSenderName(message) {
+  if (!message) return '';
+  if (message.senderId === 'me') return 'You';
+  return message.senderName || (message.senderId === 'support' ? 'WopeCar Support' : 'Message');
+}
 
 function formatMessageTime(iso) {
   return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -124,12 +154,78 @@ function LocationAttachment({ meta, styles, colors }) {
   );
 }
 
-function MessageBubble({ message, styles, colors, onViewImage, avatarUrl }) {
+// The quoted message shown at the top of a reply bubble. Tapping it jumps to the original.
+function ReplyQuote({ quoted, isMe, styles, onPress }) {
+  return (
+    <TouchableOpacity
+      style={[styles.quote, isMe ? styles.quoteMe : styles.quoteThem]}
+      onPress={quoted ? onPress : undefined}
+      disabled={!quoted}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={quoted ? `Reply to ${quoteSenderName(quoted)}. Tap to see the original message` : 'Original message unavailable'}
+    >
+      {quoted ? (
+        <>
+          <Text style={[styles.quoteName, isMe && styles.quoteNameMe]} numberOfLines={1}>{quoteSenderName(quoted)}</Text>
+          <Text style={[styles.quoteText, isMe && styles.quoteTextMe]} numberOfLines={2}>{quotePreviewText(quoted)}</Text>
+        </>
+      ) : (
+        <Text style={[styles.quoteText, styles.quoteMissing, isMe && styles.quoteTextMe]}>Original message unavailable</Text>
+      )}
+    </TouchableOpacity>
+  );
+}
+
+// Swipe a message to the right to reply (like WhatsApp). Built on React Native's own PanResponder/Animated so it ships in an OTA
+// (no new native module). Only claims the gesture for a clearly horizontal drag, so the list still scrolls normally.
+function SwipeToReply({ enabled, onReply, isMe, styles, colors, children }) {
+  const translateX = useRef(new Animated.Value(0)).current;
+  const onReplyRef = useRef(onReply);
+  onReplyRef.current = onReply;
+
+  const responder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => enabled && g.dx > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+    onMoveShouldSetPanResponderCapture: (_, g) => enabled && g.dx > 18 && Math.abs(g.dx) > Math.abs(g.dy) * 2.5,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (_, g) => {
+      translateX.setValue(Math.max(0, Math.min(SWIPE_MAX, g.dx)));
+    },
+    onPanResponderRelease: (_, g) => {
+      if (g.dx >= SWIPE_REPLY_DISTANCE) onReplyRef.current?.();
+      Animated.spring(translateX, { toValue: 0, useNativeDriver: true, bounciness: 6 }).start();
+    },
+    onPanResponderTerminate: () => {
+      Animated.spring(translateX, { toValue: 0, useNativeDriver: true }).start();
+    },
+  }), [enabled, translateX]);
+
+  if (!enabled) return children;
+
+  const iconOpacity = translateX.interpolate({ inputRange: [0, 20, SWIPE_REPLY_DISTANCE], outputRange: [0, 0.3, 1], extrapolate: 'clamp' });
+  const iconScale = translateX.interpolate({ inputRange: [0, SWIPE_REPLY_DISTANCE], outputRange: [0.6, 1], extrapolate: 'clamp' });
+
+  return (
+    <View style={[styles.swipeWrap, isMe && styles.swipeWrapMe]}>
+      <Animated.View pointerEvents="none" style={[styles.swipeIcon, { opacity: iconOpacity, transform: [{ scale: iconScale }] }]}>
+        <Ionicons name="arrow-undo" size={18} color={colors.teal} />
+      </Animated.View>
+      <Animated.View style={[styles.swipeContent, isMe && styles.swipeContentMe, { transform: [{ translateX }] }]} {...responder.panHandlers}>
+        {children}
+      </Animated.View>
+    </View>
+  );
+}
+
+function MessageBubble({
+  message, styles, colors, onViewImage, avatarUrl, quoted, isHighlighted, canReply, onReply, onLongPress, onQuotePress,
+}) {
   const isMe = message.senderId === 'me';
   const hasText = !!message.text || !!message.body;
   const text = message.text || message.body;
 
   return (
+    <SwipeToReply enabled={canReply} onReply={onReply} isMe={isMe} styles={styles} colors={colors}>
     <View style={[styles.bubbleRow, isMe && styles.bubbleRowMe]}>
       {!isMe && !!message.senderName && (
         <View style={styles.bubbleSenderRow}>
@@ -144,7 +240,17 @@ function MessageBubble({ message, styles, colors, onViewImage, avatarUrl }) {
           <Text style={styles.bubbleSenderName}>{message.senderName}</Text>
         </View>
       )}
-      <View style={[styles.bubble, isMe ? styles.bubbleMe : styles.bubbleThem, message.isSending && styles.bubbleSending]}>
+      <Pressable
+        style={[
+          styles.bubble, isMe ? styles.bubbleMe : styles.bubbleThem, message.isSending && styles.bubbleSending,
+          isHighlighted && (isMe ? styles.bubbleHighlightMe : styles.bubbleHighlightThem),
+        ]}
+        onLongPress={canReply ? onLongPress : undefined}
+        delayLongPress={350}
+      >
+        {!!message.replyToId && (
+          <ReplyQuote quoted={quoted} isMe={isMe} styles={styles} onPress={onQuotePress} />
+        )}
         {message.attachmentType === 'image' && (
           <ImageAttachment path={message.attachmentUrl} styles={styles} colors={colors} onPress={onViewImage} />
         )}
@@ -159,12 +265,39 @@ function MessageBubble({ message, styles, colors, onViewImage, avatarUrl }) {
             {text}
           </Text>
         )}
-      </View>
+      </Pressable>
       <View style={[styles.bubbleMetaRow, isMe && styles.bubbleMetaRowMe]}>
         <Text style={styles.bubbleTime}>{formatMessageTime(message.createdAt)}</Text>
         <MessageStatus message={message} styles={styles} colors={colors} />
       </View>
     </View>
+    </SwipeToReply>
+  );
+}
+
+// Long-press menu on a message. Reply is the only action for now.
+function MessageActionsMenu({ message, onClose, onReply, styles, colors }) {
+  return (
+    <Modal visible={!!message} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.menuBackdrop} onPress={onClose}>
+        <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+          {!!message && (
+            <View style={styles.menuPreview}>
+              <Text style={styles.menuPreviewName} numberOfLines={1}>{quoteSenderName(message)}</Text>
+              <Text style={styles.menuPreviewText} numberOfLines={2}>{quotePreviewText(message)}</Text>
+            </View>
+          )}
+          <TouchableOpacity style={styles.menuRow} onPress={onReply}>
+            <Ionicons name="arrow-undo-outline" size={20} color={colors.teal} />
+            <Text style={styles.menuRowText}>Reply</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.menuRow} onPress={onClose}>
+            <Ionicons name="close-outline" size={20} color={colors.textMuted} />
+            <Text style={styles.menuRowText}>Cancel</Text>
+          </TouchableOpacity>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -236,7 +369,45 @@ export default function MessageThread({
   const [isAttaching, setIsAttaching] = useState(false);
   const [attachError, setAttachError] = useState(null);
   const [viewerImageUrl, setViewerImageUrl] = useState(null);
+  const [replyTarget, setReplyTarget] = useState(null);       // the message being replied to, shown above the input
+  const [actionsMessage, setActionsMessage] = useState(null); // long-pressed message (actions menu open)
+  const [highlightedId, setHighlightedId] = useState(null);   // original message flashed after tapping a quote
   const listRef = useRef(null);
+  const inputRef = useRef(null);
+  const highlightTimer = useRef(null);
+
+  const messagesById = useMemo(() => {
+    const map = new Map();
+    for (const m of messages) map.set(String(m.id), m);
+    return map;
+  }, [messages]);
+
+  const startReply = useCallback((message) => {
+    if (!canReplyTo(message)) return;
+    setReplyTarget(message);
+    setActionsMessage(null);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, []);
+
+  // Tap a quote: scroll to the original and flash it.
+  const jumpToMessage = useCallback((messageId) => {
+    const index = messages.findIndex((m) => String(m.id) === String(messageId));
+    if (index < 0) return;
+    listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.4 });
+    setHighlightedId(String(messageId));
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightedId(null), HIGHLIGHT_MS);
+  }, [messages]);
+
+  // Rows have different heights, so a far-away row may not be measured yet: scroll near it, then try again.
+  const handleScrollToIndexFailed = useCallback((info) => {
+    listRef.current?.scrollToOffset({ offset: Math.max(0, info.averageItemLength * info.index - 200), animated: false });
+    setTimeout(() => {
+      listRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.4 });
+    }, 120);
+  }, []);
+
+  useEffect(() => () => clearTimeout(highlightTimer.current), []);
 
   // Second attempt at this - the first (plain View, trusting app.json's
   // app-wide softwareKeyboardLayoutMode "pan") live-reported a new
@@ -311,10 +482,12 @@ export default function MessageThread({
   const handleSend = async () => {
     const text = draft.trim();
     if (!text) return;
+    const replyingTo = replyTarget;
     setDraft('');
+    setReplyTarget(null);
     setAttachError(null);
     try {
-      await onSend(text);
+      await onSend(text, replyingTo?.id ?? null);
     } catch (e) {
       // Restore the draft so the failed message isn't lost - onSend's own
       // implementations (InboxContext.sendMessage, staff-inbox's
@@ -322,6 +495,7 @@ export default function MessageThread({
       // without this the message would otherwise just vanish with no
       // feedback and no way to retry short of retyping it.
       setDraft(text);
+      setReplyTarget(replyingTo);
       setAttachError(e?.message || 'Message not sent. Please try again.');
     }
   };
@@ -332,7 +506,8 @@ export default function MessageThread({
     setAttachError(null);
     setIsAttaching(true);
     try {
-      await onAttach(kind);
+      await onAttach(kind, replyTarget?.id ?? null);
+      setReplyTarget(null);
     } catch (e) {
       setAttachError(e.message || 'Could not send that. Please try again.');
     } finally {
@@ -382,9 +557,26 @@ export default function MessageThread({
           ref={listRef}
           data={messages}
           keyExtractor={(item) => String(item.id)}
-          renderItem={({ item }) => (
-            <MessageBubble message={item} styles={styles} colors={colors} onViewImage={setViewerImageUrl} avatarUrl={senderAvatars?.[item.senderId]} />
-          )}
+          renderItem={({ item }) => {
+            const replyable = canReplyTo(item);
+            return (
+              <MessageBubble
+                message={item}
+                styles={styles}
+                colors={colors}
+                onViewImage={setViewerImageUrl}
+                avatarUrl={senderAvatars?.[item.senderId]}
+                quoted={item.replyToId ? messagesById.get(String(item.replyToId)) : null}
+                isHighlighted={highlightedId === String(item.id)}
+                canReply={replyable}
+                onReply={() => startReply(item)}
+                onLongPress={() => setActionsMessage(item)}
+                onQuotePress={() => jumpToMessage(item.replyToId)}
+              />
+            );
+          }}
+          extraData={highlightedId}
+          onScrollToIndexFailed={handleScrollToIndexFailed}
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
         />
@@ -393,6 +585,21 @@ export default function MessageThread({
       {!!attachError && (
         <View style={styles.attachErrorBanner}>
           <Text style={styles.attachErrorText}>{attachError}</Text>
+        </View>
+      )}
+
+      {!!replyTarget && (
+        <View style={styles.replyBar}>
+          <View style={styles.replyBarAccent} />
+          <View style={styles.replyBarTextWrap}>
+            <Text style={styles.replyBarName} numberOfLines={1}>
+              {replyTarget.senderId === 'me' ? 'Replying to yourself' : `Replying to ${quoteSenderName(replyTarget)}`}
+            </Text>
+            <Text style={styles.replyBarText} numberOfLines={1}>{quotePreviewText(replyTarget)}</Text>
+          </View>
+          <TouchableOpacity onPress={() => setReplyTarget(null)} hitSlop={10} accessibilityLabel="Cancel reply">
+            <Ionicons name="close" size={20} color={colors.textMuted} />
+          </TouchableOpacity>
         </View>
       )}
 
@@ -412,6 +619,7 @@ export default function MessageThread({
           </TouchableOpacity>
         )}
         <TextInput
+          ref={inputRef}
           style={styles.input}
           value={draft}
           onChangeText={setDraft}
@@ -423,6 +631,7 @@ export default function MessageThread({
           style={[styles.sendButton, !draft.trim() && styles.sendButtonDisabled]}
           onPress={handleSend}
           disabled={!draft.trim()}
+          accessibilityLabel="Send message"
         >
           <Ionicons name="send" size={18} color={colors.white} />
         </TouchableOpacity>
@@ -436,6 +645,13 @@ export default function MessageThread({
         colors={colors}
       />
       <ImageViewerModal url={viewerImageUrl} onClose={() => setViewerImageUrl(null)} styles={styles} />
+      <MessageActionsMenu
+        message={actionsMessage}
+        onClose={() => setActionsMessage(null)}
+        onReply={() => startReply(actionsMessage)}
+        styles={styles}
+        colors={colors}
+      />
     </Wrapper>
   );
 }
@@ -515,6 +731,128 @@ function createStyles(colors) {
     },
     bubbleSending: {
       opacity: 0.6,
+    },
+    bubbleHighlightThem: {
+      backgroundColor: colors.highlight,
+      borderWidth: 2,
+      borderColor: colors.orange,
+      paddingHorizontal: 12, // keeps the bubble the same size while the 2px ring shows
+      paddingVertical: 8,
+    },
+    bubbleHighlightMe: {
+      backgroundColor: colors.navy,
+      borderWidth: 2,
+      borderColor: colors.orange,
+      paddingHorizontal: 12, // keeps the bubble the same size while the 2px ring shows
+      paddingVertical: 8,
+    },
+    swipeWrap: {
+      justifyContent: 'center',
+    },
+    swipeWrapMe: {
+      alignItems: 'flex-end',
+    },
+    swipeContent: {
+      width: '100%',
+    },
+    swipeContentMe: {
+      alignItems: 'flex-end',
+    },
+    swipeIcon: {
+      position: 'absolute',
+      left: 0,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    quote: {
+      borderLeftWidth: 3,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      marginBottom: 6,
+      minWidth: 140,
+    },
+    quoteThem: {
+      backgroundColor: colors.background,
+      borderLeftColor: colors.teal,
+    },
+    quoteMe: {
+      backgroundColor: 'rgba(255,255,255,0.18)',
+      borderLeftColor: colors.white,
+    },
+    quoteName: {
+      fontFamily: FONTS.semiBold,
+      fontSize: 12,
+      color: colors.teal,
+      marginBottom: 1,
+    },
+    quoteNameMe: {
+      color: colors.white,
+    },
+    quoteText: {
+      fontFamily: FONTS.regular,
+      fontSize: 12,
+      lineHeight: 16,
+      color: colors.textMuted,
+    },
+    quoteTextMe: {
+      color: 'rgba(255,255,255,0.88)',
+    },
+    quoteMissing: {
+      fontStyle: 'italic',
+    },
+    replyBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      backgroundColor: colors.surface,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+    },
+    replyBarAccent: {
+      width: 3,
+      alignSelf: 'stretch',
+      borderRadius: 2,
+      backgroundColor: colors.teal,
+    },
+    replyBarTextWrap: {
+      flex: 1,
+    },
+    replyBarName: {
+      fontFamily: FONTS.semiBold,
+      fontSize: 12,
+      color: colors.teal,
+    },
+    replyBarText: {
+      fontFamily: FONTS.regular,
+      fontSize: 13,
+      color: colors.textMuted,
+      marginTop: 1,
+    },
+    menuPreview: {
+      paddingHorizontal: 20,
+      paddingTop: 10,
+      paddingBottom: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.divider,
+      marginBottom: 4,
+    },
+    menuPreviewName: {
+      fontFamily: FONTS.semiBold,
+      fontSize: 12,
+      color: colors.teal,
+    },
+    menuPreviewText: {
+      fontFamily: FONTS.regular,
+      fontSize: 13,
+      color: colors.textMuted,
+      marginTop: 2,
     },
     bubbleMetaRow: {
       flexDirection: 'row',

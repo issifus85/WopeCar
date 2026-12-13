@@ -44,6 +44,7 @@ function normalizeMessage(raw) {
     attachmentType: raw.attachment_type ?? null,
     attachmentUrl: raw.attachment_url ?? null,
     attachmentMeta: raw.attachment_meta ?? null,
+    replyToId: raw.reply_to_message_id ?? null,
     createdAt: raw.created_at,
   };
 }
@@ -118,15 +119,19 @@ export async function getMessages(id) {
  * `{ type, url, meta } | null` - the shape chatAttachmentsApi.js's
  * pickAndUploadChatImage/pickAndUploadChatDocument/getCurrentLocationForChat
  * already return, so callers can pass that result straight through.
+ * `replyToId` (optional) is the id of the message being replied to (WhatsApp-style quote, migration 0201).
  */
-export async function sendMessage(id, body, attachment = null) {
-  const { data, error } = await supabase.rpc('send_conversation_message', {
+export async function sendMessage(id, body, attachment = null, replyToId = null) {
+  const params = {
     p_conversation_id: id,
     p_body: body,
     p_attachment_type: attachment?.type ?? null,
     p_attachment_url: attachment?.url ?? null,
     p_attachment_meta: attachment?.meta ?? null,
-  });
+  };
+  // Only sent when replying, so a normal message still works against a database that doesn't have migration 0201 yet.
+  if (replyToId) params.p_reply_to_message_id = replyToId;
+  const { data, error } = await supabase.rpc('send_conversation_message', params);
   if (error) throw error;
   return normalizeMessage(data);
 }

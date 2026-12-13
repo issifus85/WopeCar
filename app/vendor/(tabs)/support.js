@@ -75,7 +75,7 @@ export default function VendorSupportScreen() {
     return () => clearInterval(interval);
   }, [conversationId, syncMessages, markConversationRead]);
 
-  const handleAttach = async (kind) => {
+  const handleAttach = async (kind, replyToId = null) => {
     if (!conversationId) return;
     let attachment = null;
     if (kind === 'camera' || kind === 'library') {
@@ -85,7 +85,7 @@ export default function VendorSupportScreen() {
     } else if (kind === 'location') {
       attachment = await getCurrentLocationForChat();
     }
-    if (attachment) await sendMessage(conversationId, '', attachment);
+    if (attachment) await sendMessage(conversationId, '', attachment, replyToId);
   };
 
   if (!conversationId && hasLoadError) {
@@ -123,7 +123,7 @@ export default function VendorSupportScreen() {
       />
       <MessageThread
         messages={messages}
-        onSend={(text) => sendMessage(conversationId, text)}
+        onSend={(text, replyToId) => sendMessage(conversationId, text, null, replyToId)}
         onAttach={handleAttach}
         emptyStateText="Message WopeCar Support about your listings, payouts, or bookings."
         extraBottomInset={80}

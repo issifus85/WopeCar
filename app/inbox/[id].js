@@ -118,7 +118,7 @@ export default function ConversationScreen() {
     return () => { cancelled = true; };
   }, [id, isServerConversation, messageCount]);
 
-  const handleAttach = async (kind) => {
+  const handleAttach = async (kind, replyToId = null) => {
     let attachment = null;
     if (kind === 'camera' || kind === 'library') {
       attachment = await pickAndUploadChatImage(id, kind);
@@ -127,7 +127,7 @@ export default function ConversationScreen() {
     } else if (kind === 'location') {
       attachment = await getCurrentLocationForChat();
     }
-    if (attachment) await sendMessage(id, '', attachment);
+    if (attachment) await sendMessage(id, '', attachment, replyToId);
   };
 
   if (!conversation) {
@@ -170,7 +170,7 @@ export default function ConversationScreen() {
 
       <MessageThread
         messages={messages}
-        onSend={(text) => sendMessage(id, text)}
+        onSend={(text, replyToId) => sendMessage(id, text, null, replyToId)}
         onAttach={handleAttach}
         pinnedSummary={conversation.pinnedSummary}
         senderAvatars={officerPhotos}
