@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
-import { StyleSheet, Text, View, PixelRatio } from 'react-native';
+import { StyleSheet, Text, View, PixelRatio, Pressable } from 'react-native';
 import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { FONTS } from '../constants/theme';
 import { useAppTheme } from '../contexts/ThemeContext';
 import { useCurrency } from '../contexts/CurrencyContext';
@@ -21,15 +23,30 @@ function formatDateTime(value) {
 // trimmed customer-contact-detail fields out for non-owner viewers (see
 // ConversationController::buildPinnedSummary on the backend) - this
 // component just displays what it's given either way.
+//
+// When the summary carries a carId (booking and Inquiry chats - see
+// list_conversations' pinned_summary), the whole card opens that car's
+// details page, with a "View car" cue so people know it's tappable.
 export default function PinnedBookingSummary({ summary }) {
   const { colors } = useAppTheme();
   const { activeCurrency } = useCurrency();
+  const router = useRouter();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   if (!summary) return null;
 
+  const carId = summary.carId ?? null;
+  const openCar = carId ? () => router.push(`/car/${carId}`) : undefined;
+
   return (
-    <View style={styles.card}>
+    <Pressable
+      style={({ pressed }) => [styles.card, pressed && carId && styles.cardPressed]}
+      onPress={openCar}
+      disabled={!carId}
+      accessibilityRole={carId ? 'button' : undefined}
+      accessibilityLabel={carId ? `View ${summary.carName ?? 'car'}` : undefined}
+      testID="pinned-summary-card"
+    >
       {summary.carImage ? (
         <Image
           source={{ uri: resizeImageUrl(summary.carImage, { width: CARD_IMAGE_SIZE * PixelRatio.get(), height: CARD_IMAGE_SIZE * PixelRatio.get() }) }}
@@ -77,8 +94,14 @@ export default function PinnedBookingSummary({ summary }) {
             <Text style={styles.detailValue}>{formatCurrency(summary.totalCost, activeCurrency)}</Text>
           </View>
         )}
+        {!!carId && (
+          <View style={styles.viewCarRow}>
+            <Text style={styles.viewCarText}>View car</Text>
+            <Ionicons name="chevron-forward" size={13} color={colors.teal} />
+          </View>
+        )}
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -93,6 +116,21 @@ function createStyles(colors) {
       borderRadius: 12,
       borderWidth: 1,
       borderColor: colors.border,
+    },
+    cardPressed: {
+      opacity: 0.7,
+    },
+    viewCarRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 2,
+      marginTop: 2,
+    },
+    viewCarText: {
+      fontFamily: FONTS.semiBold,
+      fontSize: 12,
+      color: colors.teal,
     },
     image: {
       width: 56,
