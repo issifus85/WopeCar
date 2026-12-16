@@ -39,7 +39,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { fetchPaystackTransaction } from '../_shared/confirmPayment.ts';
-import { applyPaystackSuccess, getAdminClient, PaymentRejected, readIntent, type ApplyOutcome, type TransactionIntent } from '../_shared/paystackApply.ts';
+import { applyPaystackSuccess, getAdminClient, isRefusal, PaymentRejected, readIntent, type ApplyOutcome, type TransactionIntent } from '../_shared/paystackApply.ts';
 import { raisePaymentAlert } from '../_shared/alerts.ts';
 import { isTrustedInternalCaller, unauthorizedResponse } from '../_shared/cronAuth.ts';
 
@@ -106,6 +106,7 @@ async function listSuccessfulTransactions(secretKey: string, fromIso: string, to
 type Classification =
   | { state: 'applied' }
   | { state: 'candidate' }
+  | { state: 'reported' }
   | { state: 'review'; reason: string };
 
 /**
@@ -136,12 +137,14 @@ async function classify(admin: SupabaseClient, intent: TransactionIntent, refere
   if (intent.kind === 'modify') {
     const { data, error } = await admin
       .from('pending_booking_modifications')
-      .select('applied_at')
+      .select('applied_at, last_error')
       .eq('reference', reference)
       .maybeSingle();
     if (error) return { state: 'review', reason: `could not check saved changes: ${error.message}` };
     if (!data) return { state: 'review', reason: 'paid change has no saved change to apply' };
-    return data.applied_at ? { state: 'applied' } : { state: 'candidate' };
+    if (data.applied_at) return { state: 'applied' };
+    // Refused once already and support was emailed about it then: waiting on staff, not something to retry every 15 minutes.
+    return isRefusal(data.last_error) ? { state: 'reported' } : { state: 'candidate' };
   }
 
   // Ordinary checkout.
@@ -216,7 +219,7 @@ Deno.serve(async (req) => {
         const intent = readIntent(tx.metadata);
         return jsonResponse({ dryRun: true, reference: tx.reference, intent, classification: await classify(admin, intent, tx.reference) });
       }
-      const outcome = await applyPaystackSuccess(admin, { reference: tx.reference, tx });
+      const outcome = await applyPaystackSuccess(admin, { reference: tx.reference, tx, force: true });
       return jsonResponse({ reference: tx.reference, outcome });
     }
 
@@ -231,6 +234,7 @@ Deno.serve(async (req) => {
     const failed: { reference: string; detail: string }[] = [];
     const review: { reference: string; amount: number; email: string | null; reason: string }[] = [];
     let alreadyApplied = 0;
+    let alreadyReported = 0;
     let unattributed = 0;
     const wouldApply: { reference: string; amount: number; kind: string }[] = [];
 
@@ -247,6 +251,10 @@ Deno.serve(async (req) => {
       const verdict = await classify(admin, intent, tx.reference);
       if (verdict.state === 'applied') {
         alreadyApplied++;
+        continue;
+      }
+      if (verdict.state === 'reported') {
+        alreadyReported++;
         continue;
       }
       if (verdict.state === 'review') {
@@ -282,6 +290,7 @@ Deno.serve(async (req) => {
       window: { from: since, to: until, hours },
       scanned: ripe.length,
       alreadyApplied,
+      alreadyReported,
       unattributed,
       ...(dryRun ? { wouldApply } : { applied, failed }),
       review,
