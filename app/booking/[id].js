@@ -233,7 +233,16 @@ export default function BookingDetailScreen() {
         ? 'Self-drive'
         : carData.drivenBy;
   const legacyDriverBooking = bookingDriveType === 'Self-drive' && bookingHasDriver;
-  const effectiveType = ownType === 'Chauffeur' ? 'Chauffeur' : !editWithDriver ? 'Self-drive' : legacyDriverBooking ? 'Self-drive' : 'Chauffeur';
+  // Same rule as modify-booking: once the trip has started (pickup date before today, UTC) a driver can still be ADDED - charged from today to
+  // the return date, keeping self-drive rules (delivery fee and deposit as paid) - but one the booking already has can't be removed.
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const tripStartedForDriver = !!booking?.startDate && booking.startDate < todayUtc;
+  const driverRemovalLocked = bookingHasDriver && tripStartedForDriver;
+  const midTripDriverAdd = editWithDriver && !bookingHasDriver && bookingDriveType === 'Self-drive' && tripStartedForDriver;
+  const driverDaysElapsed = tripStartedForDriver
+    ? Math.max(0, Math.round((Date.parse(`${todayUtc}T00:00:00Z`) - Date.parse(`${booking.startDate}T00:00:00Z`)) / 86400000))
+    : 0;
+  const effectiveType = ownType === 'Chauffeur' ? 'Chauffeur' : !editWithDriver ? 'Self-drive' : (legacyDriverBooking || midTripDriverAdd) ? 'Self-drive' : 'Chauffeur';
   const car = useMemo(() => (carData ? { ...carData, ownDrivenBy: ownType, drivenBy: effectiveType } : null), [carData, ownType, effectiveType]);
   const canChooseDriver = ownType === 'Self-drive';
 
@@ -430,7 +439,12 @@ export default function BookingDetailScreen() {
       ? (booking?.withDriver?.selected && Number(booking.withDriver.dailyRate) > 0 ? Number(booking.withDriver.dailyRate) : getWithDriverFeePerDay())
       : 0;
     // The driver covers the WHOLE trip (billed per 12-hour cycle under the chauffeur rules); only a legacy driver booking may keep partial days.
-    const driverCalc = calculateWithDriver(driverApplies, legacyDriverBooking ? editDriverDays : null, days, driverDailyRate);
+    const driverCalc = calculateWithDriver(
+      driverApplies,
+      midTripDriverAdd ? Math.min(Math.max(1, days - driverDaysElapsed), Math.max(1, days)) : legacyDriverBooking ? editDriverDays : null,
+      days,
+      driverDailyRate
+    );
     // A driver for only some of the days leaves the renter self-driving the rest: delivery fee + normal deposit still apply.
     const deliveryFee = isSelfDrive && !driverCalc.coversAll ? getSelfDriveDeliveryFee() : 0;
     const securityDeposit = calculateSecurityDeposit(subtotal, car.drivenBy, driverCalc.coversAll);
@@ -450,7 +464,7 @@ export default function BookingDetailScreen() {
     }
     const total = subtotal - promoDiscountAmount + deliveryFee + securityDeposit + recomputedWopeCareCost + withDriverCost;
     return { rentalCost, addonsCost, deliveryFee, securityDeposit, withDriverCost, driverDailyRate, driverDays, promoDiscountAmount, total };
-  }, [car, pricing, days, booking, originalDays, recomputedWopeCareCost, editWithDriver, editDriverDays, promoTerms, newPromo, canChooseDriver, legacyDriverBooking, addonsTouched, editAddons]);
+  }, [car, pricing, days, booking, originalDays, recomputedWopeCareCost, editWithDriver, editDriverDays, promoTerms, newPromo, canChooseDriver, legacyDriverBooking, midTripDriverAdd, driverDaysElapsed, addonsTouched, editAddons]);
 
   // A per-day travel add-on can't run longer than the trip: the smaller of calendar days and billed days, same cap as checkout.
   const calendarDays = editStart && editEnd
@@ -951,7 +965,7 @@ export default function BookingDetailScreen() {
           <Text style={styles.sectionTitle}>Modify Trip Details</Text>
 
           {canChooseDriver && (
-            <TouchableOpacity style={styles.checkboxRow} onPress={() => setEditWithDriver((v) => !v)}>
+            <TouchableOpacity style={styles.checkboxRow} disabled={driverRemovalLocked} onPress={() => setEditWithDriver((v) => !v)}>
               <View style={[styles.checkbox, editWithDriver && styles.checkboxChecked]}>
                 {editWithDriver && <Ionicons name="checkmark" size={14} color={colors.white} />}
               </View>
@@ -964,9 +978,17 @@ export default function BookingDetailScreen() {
             </TouchableOpacity>
           )}
 
+          {canChooseDriver && driverRemovalLocked && (
+            <Text style={[styles.noPaymentNote, { marginBottom: 14 }]}>
+              Your trip has already started, so the driver stays on this booking. Contact support if you need to change it.
+            </Text>
+          )}
+
           {canChooseDriver && !!booking.withDriver?.selected !== editWithDriver && !legacyDriverBooking && (
             <Text style={[styles.noPaymentNote, { marginBottom: 14 }]}>
-              {editWithDriver
+              {midTripDriverAdd
+                ? 'Your trip has already started: a driver is charged from today until your return date. Your delivery fee and security deposit stay the same.'
+                : editWithDriver
                 ? 'A driver switches this booking to our chauffeur rules: billed per 12 hours, no delivery fee, GHS 500 flat security deposit, chauffeur pickup times.'
                 : 'Without a driver the self-drive rules apply again: 24-hour days, 3-day minimum, the delivery fee, the standard deposit and self-drive pickup times.'}
             </Text>

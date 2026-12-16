@@ -89,10 +89,15 @@ export function readIntent(metadata: unknown): TransactionIntent {
  * Throws on a transient failure (modify-booking 5xx) so the caller retries - the webhook by
  * answering Paystack with a 500, the reconcile sweep on its next run.
  */
-async function applyPaidModification(adminClient: SupabaseClient, reference: string): Promise<ApplyOutcome> {
+/** A stored last_error that is a refusal (4xx) rather than a transient failure (5xx / network). */
+export function isRefusal(lastError: string | null | undefined): boolean {
+  return typeof lastError === 'string' && /^4\d\d:/.test(lastError);
+}
+
+async function applyPaidModification(adminClient: SupabaseClient, reference: string, opts: { force?: boolean } = {}): Promise<ApplyOutcome> {
   const { data: pending } = await adminClient
     .from('pending_booking_modifications')
-    .select('booking_id, renter_id, amount, applied_at')
+    .select('booking_id, renter_id, amount, applied_at, last_error')
     .eq('reference', reference)
     .maybeSingle();
   if (!pending) {
@@ -100,6 +105,12 @@ async function applyPaidModification(adminClient: SupabaseClient, reference: str
     return { kind: 'modify', changed: false, status: 'no_saved_change' };
   }
   if (pending.applied_at) return { kind: 'modify', changed: false, status: 'already_applied' };
+  // Already refused once (a 4xx decision, e.g. WC-2026-7114 on Dec 14) and support was emailed then. Retrying gives the same answer, and
+  // the reconcile sweep runs every 15 minutes for 48 hours, so it used to email support ~190 times about one payment. Staff apply it by
+  // hand (Modify + Record balance payment) or refund it; paystack-reconcile {"reference": ...} still forces a fresh attempt.
+  if (isRefusal(pending.last_error) && !opts.force) {
+    return { kind: 'modify', changed: false, status: 'refused', detail: `already reported: ${pending.last_error}` };
+  }
 
   const secret = await getInternalSecret();
   const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/modify-booking`, {
@@ -137,6 +148,9 @@ async function applyPaidModification(adminClient: SupabaseClient, reference: str
   const reason = `${res.status}: ${body.error ?? 'unknown error'}`;
   console.error(`paystack-apply ${reference}: paid change refused: ${reason}`);
   await alertSupportPaidChangeNotApplied(adminClient, reference, pending, reason);
+  // The renter paid and heard nothing: no "Booking updated" email goes out for a change that wasn't saved. Tell them once that the
+  // payment arrived and the team will finish the change (not on a forced retry of a change they were already told about).
+  if (!isRefusal(pending.last_error)) await tellRenterPaidChangePending(adminClient, reference, pending);
   return { kind: 'modify', changed: false, status: 'refused', detail: reason };
 }
 
@@ -163,6 +177,34 @@ async function alertSupportPaidChangeNotApplied(adminClient: SupabaseClient, ref
   }).catch((e) => console.error('support alert failed:', e));
 }
 
+// deno-lint-ignore no-explicit-any
+async function tellRenterPaidChangePending(adminClient: SupabaseClient, reference: string, pending: any) {
+  const resendApiKey = Deno.env.get('RESEND_API_KEY');
+  const [{ data: renter }, { data: booking }] = await Promise.all([
+    adminClient.from('users').select('email, full_name').eq('id', pending.renter_id).maybeSingle(),
+    adminClient.from('bookings').select('booking_ref').eq('id', pending.booking_id).maybeSingle(),
+  ]);
+  const ref = booking?.booking_ref ?? 'your booking';
+  const amount = `GHS ${Number(pending.amount).toFixed(2)}`;
+  const text = `We received your payment of ${amount} to change booking ${ref}. Our team is applying the change and will contact you shortly.`;
+  await adminClient.from('notifications').insert({
+    user_id: pending.renter_id, type: 'booking_modified', title: 'Payment received - change in progress', body: text, booking_id: pending.booking_id,
+  }).then(({ error }) => { if (error) console.error('renter notification failed:', error.message); });
+  if (!resendApiKey || !renter?.email) return;
+  const name = typeof renter.full_name === 'string' && renter.full_name.trim() ? renter.full_name.trim().split(/\s+/)[0] : 'there';
+  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+  await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${resendApiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: 'WopeCar <bookings@wopecar.com>',
+      to: [renter.email],
+      subject: `Payment received - ${ref}`,
+      html: `<p>Hi ${esc(name)},</p><p>We received your payment of <strong>${amount}</strong> (reference ${esc(reference)}) to change booking <strong>${esc(ref)}</strong>.</p><p>Our team is applying the change to your booking and will contact you shortly. You don't need to pay again.</p><p>Questions? Reply to this email or message support in the app.</p><p>WopeCar</p>`,
+    }),
+  }).catch((e) => console.error('renter paid-change email failed:', e));
+}
+
 /**
  * Applies one successful transaction. `tx` must already have been fetched from Paystack
  * (fetchPaystackTransaction) rather than taken from a webhook body or a list response.
@@ -172,7 +214,7 @@ async function alertSupportPaidChangeNotApplied(adminClient: SupabaseClient, ref
  */
 export async function applyPaystackSuccess(
   adminClient: SupabaseClient,
-  opts: { reference: string; tx: PaystackTransaction }
+  opts: { reference: string; tx: PaystackTransaction; force?: boolean }
 ): Promise<ApplyOutcome> {
   const { reference, tx } = opts;
   const intent = readIntent(tx.metadata);
@@ -190,7 +232,7 @@ export async function applyPaystackSuccess(
   }
 
   if (intent.kind === 'modify') {
-    return await applyPaidModification(adminClient, reference);
+    return await applyPaidModification(adminClient, reference, { force: opts.force });
   }
 
   if (intent.kind === 'balance') {

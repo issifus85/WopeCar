@@ -380,16 +380,23 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
     const hadDriverBefore = !!booking.with_driver || Number(booking.with_driver_total_cost ?? 0) > 0;
     const baseSelfDrive = bookingType === 'Self-drive' || (bookingType === 'Chauffeur' && hadDriverBefore);
     const legacyDriverBooking = bookingType === 'Self-drive' && hadDriverBefore;
+    // A driver added to a self-drive trip that is already under way (Yusif, Dec 16 2026: renters may decide mid-trip that they need one).
+    // The driver is charged only from today to the return date, and the booking keeps its self-drive rules: the delivery fee and the
+    // deposit stay as they were paid. Stored like a partial-days driver (with_driver_days), so a later change keeps that day count.
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const daysElapsed = Math.max(0, Math.round((Date.parse(`${todayIso}T00:00:00Z`) - Date.parse(`${booking.start_date}T00:00:00Z`)) / 86400000));
+    const midTripDriverAdd = withDriver === true && !hadDriverBefore && bookingType === 'Self-drive' && booking.start_date < todayIso;
     let newDriveType: string | null = bookingType;
     if (baseSelfDrive && typeof withDriver === 'boolean') {
-      newDriveType = !withDriver ? 'Self-drive' : legacyDriverBooking ? 'Self-drive' : 'Chauffeur';
+      newDriveType = !withDriver ? 'Self-drive' : (legacyDriverBooking || midTripDriverAdd) ? 'Self-drive' : 'Chauffeur';
     }
     let driverPatch: { with_driver: boolean; with_driver_daily_rate: number; with_driver_total_cost: number; with_driver_days: number | null } | null = null;
     if (typeof withDriver === 'boolean' && baseSelfDrive) {
       const hadDriver = hadDriverBefore;
       const today = new Date().toISOString().slice(0, 10);
-      if (withDriver !== hadDriver && !isAdmin && booking.start_date < today) {
-        return jsonResponse({ error: 'The driver option can no longer be changed because the trip has already started.' }, 400);
+      // Removing a driver once the trip has started is still refused (nothing is refunded once a trip is under way); adding one is fine.
+      if (!withDriver && hadDriver && !isAdmin && booking.start_date < today) {
+        return jsonResponse({ error: 'The driver can no longer be removed because the trip has already started. Please contact support.' }, 400);
       }
       let rate = 0;
       if (withDriver) {
@@ -407,7 +414,9 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
       if (withDriver) {
         // Chauffeur rules: the driver covers the whole trip. Only a legacy driver booking may keep (or choose) partial days.
         const storedPartial = booking.with_driver_days != null && Number(booking.with_driver_days) < Number(booking.billable_days ?? tripDays) ? Number(booking.with_driver_days) : null;
-        const requested = newDriveType === 'Chauffeur' ? tripDays : withDriverDays != null ? Number(withDriverDays) : (storedPartial ?? tripDays);
+        const requested = midTripDriverAdd
+          ? tripDays - daysElapsed
+          : newDriveType === 'Chauffeur' ? tripDays : withDriverDays != null ? Number(withDriverDays) : (storedPartial ?? tripDays);
         driverDays = Math.min(Math.max(Math.round(Number.isFinite(requested) ? requested : tripDays), 1), tripDays);
       }
       const cost = withDriver ? Math.round(rate * driverDays * 100) / 100 : 0;
