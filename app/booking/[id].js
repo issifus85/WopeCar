@@ -235,7 +235,10 @@ export default function BookingDetailScreen() {
   const legacyDriverBooking = bookingDriveType === 'Self-drive' && bookingHasDriver;
   const effectiveType = ownType === 'Chauffeur' ? 'Chauffeur' : !editWithDriver ? 'Self-drive' : legacyDriverBooking ? 'Self-drive' : 'Chauffeur';
   const car = useMemo(() => (carData ? { ...carData, ownDrivenBy: ownType, drivenBy: effectiveType } : null), [carData, ownType, effectiveType]);
-  const canChooseDriver = ownType === 'Self-drive';
+  // Same rule as modify-booking: once the trip has started (pickup date before today, UTC) the driver can't be added or removed by the
+  // renter. Offering the box anyway let a renter pay for a change the server then refused (WC-2026-7114, Dec 14).
+  const driverLocked = !!booking?.startDate && booking.startDate < new Date().toISOString().slice(0, 10);
+  const canChooseDriver = ownType === 'Self-drive' && !driverLocked;
 
   // Switching the driver changes the allowed pickup/return times; a time that is no longer offered is cleared so it must be re-picked.
   useEffect(() => {

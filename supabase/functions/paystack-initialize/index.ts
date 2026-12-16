@@ -119,6 +119,16 @@ Deno.serve(async (req) => {
         if (Math.abs(Number(modification.amountCharged ?? numericAmount) - numericAmount) > 0.5) {
           return jsonResponse({ error: 'The amount does not match the requested change.' }, 400);
         }
+        // Refuse BEFORE taking the money what modify-booking would refuse after it: adding/removing the driver on a trip that has
+        // started (WC-2026-7114: renter paid GHS 2,692.50 on Dec 14 for a change that could then never be saved).
+        if (typeof modification.withDriver === 'boolean') {
+          const { data: bk } = await adminClient.from('bookings').select('start_date, with_driver, with_driver_total_cost').eq('id', ids[0]).maybeSingle();
+          const hadDriver = !!bk?.with_driver || Number(bk?.with_driver_total_cost ?? 0) > 0;
+          const today = new Date().toISOString().slice(0, 10);
+          if (bk && modification.withDriver !== hadDriver && bk.start_date < today) {
+            return jsonResponse({ error: 'Your trip has already started, so the driver option can no longer be changed. Please untick it, or contact support.' }, 400);
+          }
+        }
         metadata.purpose = 'modify';
       }
     } else if (purpose === 'balance' || purpose === 'modify') {
