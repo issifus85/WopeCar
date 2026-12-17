@@ -507,6 +507,22 @@ function pickLengthOfStayTier(tiers, billableDays) {
   return eligible.reduce((best, t) => (t.minDays > best.minDays ? t : best));
 }
 
+// The long-trip tier a MODIFICATION may use. The tier is decided by the FIRST booking (bookings.long_trip_discount): a change keeps it, or
+// drops to a lower tier of the car when the trip becomes shorter than it needs, but never gains a tier the first booking didn't have - so
+// extending a 5-day trip past 14 days does not discount the whole trip. Same rule in modify-booking, the website and wopecar-admin.
+export function modifyLengthOfStayTier(lockedTier, carTiers, billableDays) {
+  if (!lockedTier || !(Number(lockedTier.minDays) > 0) || !(Number(lockedTier.value) > 0)) return null;
+  if (billableDays >= Number(lockedTier.minDays)) return lockedTier;
+  return pickLengthOfStayTier((carTiers ?? []).filter((t) => Number(t?.minDays) < Number(lockedTier.minDays)), billableDays);
+}
+
+// The long-trip discount on travel add-ons: a percentage tier takes the same % off them as off the rental; a flat tier is a fixed amount
+// off the rental only.
+export function longTripAddonsDiscount(addonsCost, tier) {
+  if (!tier || tier.type !== 'percentage' || !(Number(tier.value) > 0) || !(addonsCost > 0)) return 0;
+  return Math.round(Math.min(addonsCost, addonsCost * (Number(tier.value) / 100)) * 100) / 100;
+}
+
 // "5% off 14+ days" / "GH₵200 off 7+ days" - a tier's own terms, for the
 // long-trip discount line and the "book longer" hint at checkout.
 export function describeLengthOfStayTier(tier) {
@@ -607,6 +623,9 @@ export function calculateRentalPricing({
   gracePeriodMinutes = DEFAULT_GRACE_PERIOD_MINUTES,
   getDatePrice,
   lengthOfStayDiscounts,
+  // A modification passes the tier it may use instead of picking one from the new length: a tier, null (none), or a function of the
+  // billable days (e.g. (days) => modifyLengthOfStayTier(booking.longTripDiscount, car.lengthOfStayDiscounts, days)).
+  lengthOfStayTier,
   discount,
   appWideDiscount = getAppWideDiscount(),
 }) {
@@ -644,7 +663,9 @@ export function calculateRentalPricing({
     baseRentalCost += rate;
   }
 
-  const appliedLengthOfStayTier = pickLengthOfStayTier(lengthOfStayDiscounts, billableDays);
+  const appliedLengthOfStayTier = typeof lengthOfStayTier === 'function'
+    ? lengthOfStayTier(billableDays)
+    : lengthOfStayTier !== undefined ? lengthOfStayTier : pickLengthOfStayTier(lengthOfStayDiscounts, billableDays);
   const lengthOfStayDiscountAmount = appliedLengthOfStayTier
     ? discountAmount(baseRentalCost, appliedLengthOfStayTier)
     : 0;

@@ -6,6 +6,31 @@
 // caller range-checks the rental cost.
 
 export type RegionalAddon = { name: string; type: string; price: number };
+export type LengthOfStayTier = { minDays: number; type: string; value: number };
+
+/** The richest tier the trip length qualifies for (tiers don't stack). Same as the clients' pickLengthOfStayTier. */
+export function pickLengthOfStayTier(tiers: LengthOfStayTier[] | null | undefined, billableDays: number): LengthOfStayTier | null {
+  const eligible = (tiers ?? []).filter((t) => Number(t?.minDays) > 0 && Number(t?.value) > 0 && billableDays >= Number(t.minDays));
+  if (!eligible.length) return null;
+  return eligible.reduce((best, t) => (Number(t.minDays) > Number(best.minDays) ? t : best));
+}
+
+/**
+ * The long-trip tier a MODIFICATION may use. It is decided by the FIRST booking (bookings.long_trip_discount): a change keeps it, or drops to
+ * a lower tier of the car when the trip becomes shorter than it needs, but never gains one the first booking didn't have (extending a 5-day
+ * trip past 14 days must not discount the whole trip). Same rule in the app, the website and wopecar-admin.
+ */
+export function modifyLengthOfStayTier(locked: LengthOfStayTier | null | undefined, carTiers: LengthOfStayTier[] | null | undefined, billableDays: number): LengthOfStayTier | null {
+  if (!locked || !(Number(locked.minDays) > 0) || !(Number(locked.value) > 0)) return null;
+  if (billableDays >= Number(locked.minDays)) return locked;
+  return pickLengthOfStayTier((carTiers ?? []).filter((t) => Number(t?.minDays) < Number(locked.minDays)), billableDays);
+}
+
+/** The long-trip discount on travel add-ons: a percentage tier takes the same % off them; a flat tier is a fixed amount off the rental only. */
+export function longTripAddonsDiscount(addonsCost: number, tier: LengthOfStayTier | null): number {
+  if (!tier || tier.type !== 'percentage' || !(Number(tier.value) > 0) || !(addonsCost > 0)) return 0;
+  return Math.round(Math.min(addonsCost, addonsCost * (Number(tier.value) / 100)) * 100) / 100;
+}
 
 export type ModifyPricingInput = {
   /** 'Chauffeur' or 'Self-drive' (the car's drive type). */
@@ -26,6 +51,8 @@ export type ModifyPricingInput = {
   currentDeliveryFee: number;
   promo: { discountType: string | null; discountValue: number } | null;
   settings: Record<string, unknown>;
+  /** The long-trip tier this change may use (modifyLengthOfStayTier); it also comes off the re-priced add-ons. */
+  longTripTier?: LengthOfStayTier | null;
 };
 
 export type ModifyPricing = {
@@ -36,6 +63,8 @@ export type ModifyPricing = {
   promoDiscount: number;
   totalCost: number;
   driverCoversAll: boolean;
+  /** Long-trip discount taken off the add-ons (already inside addonsCost). */
+  longTripAddons: number;
 };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -48,6 +77,7 @@ export function computeModifyPricing(i: ModifyPricingInput): ModifyPricing {
   // Add-ons: a per-day add-on can never run longer than the rental is billed for.
   let addonDays: number[] | null = null;
   let addonsCost = i.currentAddonsCost;
+  let repriced = false;
   const names = i.addonNames ?? [];
   if (names.length > 0) {
     const defs = i.addonDefs ?? [];
@@ -55,6 +85,7 @@ export function computeModifyPricing(i: ModifyPricingInput): ModifyPricing {
     const allPriced = names.every((n) => defs.some((d) => d.name === n));
     addonDays = days;
     if (allPriced) {
+      repriced = true;
       addonsCost = round2(names.reduce((sum, name, idx) => {
         const def = defs.find((d) => d.name === name)!;
         return sum + (def.type === 'per_day' ? Number(def.price) * days[idx] : Number(def.price));
@@ -62,6 +93,12 @@ export function computeModifyPricing(i: ModifyPricingInput): ModifyPricing {
     }
   } else {
     addonsCost = 0;
+  }
+  // The long-trip discount covers the travel add-ons too (only when they were re-priced here; a kept legacy cost stays as it was).
+  let longTripAddons = 0;
+  if (repriced) {
+    longTripAddons = longTripAddonsDiscount(addonsCost, i.longTripTier ?? null);
+    addonsCost = round2(addonsCost - longTripAddons);
   }
 
   // Delivery: self-drive only, and free while a WopeCar driver covers every day.
@@ -85,5 +122,5 @@ export function computeModifyPricing(i: ModifyPricingInput): ModifyPricing {
   }
 
   const totalCost = round2(i.rentalCost + addonsCost + deliveryFee + securityDeposit + i.wopecareTotalCost + i.driver.cost - promoDiscount);
-  return { addonDays, addonsCost, deliveryFee, securityDeposit, promoDiscount, totalCost, driverCoversAll };
+  return { addonDays, addonsCost, deliveryFee, securityDeposit, promoDiscount, totalCost, driverCoversAll, longTripAddons };
 }

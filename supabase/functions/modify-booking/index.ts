@@ -40,7 +40,7 @@
 // Reuses PAYSTACK_SECRET_KEY and RESEND_API_KEY, same as the other
 // payment/email functions.
 
-import { computeModifyPricing } from '../_shared/modifyPricing.ts';
+import { computeModifyPricing, modifyLengthOfStayTier, type LengthOfStayTier } from '../_shared/modifyPricing.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { combineDateAndTime } from '../_shared/time.ts';
 import { isTrustedInternalCaller } from '../_shared/cronAuth.ts';
@@ -260,6 +260,7 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
       bookingId, startDate, endDate, pickupTime, returnTime, pickupLocation, returnLocation,
       rentalCost, addonsCost, deliveryFee, securityDeposit, totalCost, billableDays,
       wopecareTotalCost, withDriverTotalCost, withDriver, withDriverDays, paystackReference, amountCharged, promoCode, addons,
+      longTripDiscountAmount,
     } = body;
 
     if (!bookingId || !startDate || !endDate || totalCost == null) {
@@ -434,7 +435,7 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
     // The drive type the booking was MADE with wins over the car's current one: a car later re-labelled Chauffeur must not flip an existing
     // self-drive booking onto the chauffeur flat deposit and free delivery (three real bookings are in exactly that state).
     const driveType = newDriveType ?? car?.drive_type ?? null;
-    const { data: carRow } = await adminClient.from('cars').select('price_per_day, regional_addons').eq('id', booking.car_id).maybeSingle();
+    const { data: carRow } = await adminClient.from('cars').select('price_per_day, regional_addons, length_of_stay_discounts').eq('id', booking.car_id).maybeSingle();
     const { data: settingRows } = await adminClient
       .from('app_settings')
       .select('key, value')
@@ -514,7 +515,25 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
       }
     }
 
+    // Long-trip discount: the tier the FIRST booking earned is kept (or a lower one if the trip is now too short for it); a change never gains
+    // one. It comes off the add-ons here; the rental part comes off in the client's rental cost, which reports it as longTripDiscountAmount
+    // (older app builds don't: then it is estimated from the rental, for display only).
+    const longTripTier = modifyLengthOfStayTier(
+      (booking.long_trip_discount as LengthOfStayTier | null) ?? null,
+      (carRow?.length_of_stay_discounts as LengthOfStayTier[] | null) ?? null,
+      newBillableDays,
+    );
+    let longTripRental = 0;
+    if (longTripTier) {
+      const sent = Number(longTripDiscountAmount);
+      if (Number.isFinite(sent) && sent >= 0) longTripRental = Math.min(sent, newRentalCost * 2);
+      else if (longTripTier.type === 'percentage' && Number(longTripTier.value) < 100) longTripRental = newRentalCost * Number(longTripTier.value) / (100 - Number(longTripTier.value));
+      else if (longTripTier.type === 'flat') longTripRental = Number(longTripTier.value);
+      longTripRental = Math.round(longTripRental * 100) / 100;
+    }
+
     const pricedRaw = computeModifyPricing({
+      longTripTier,
       driveType,
       billableDays: newBillableDays,
       rentalCost: newRentalCost,
@@ -600,6 +619,11 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
       return_location: returnLocation ?? null,
       rental_cost: effRentalCost,
       addons_cost: priced.addonsCost,
+      // What the long-trip discount takes off now (rental + add-ons). On a held change the charges stay as paid, so these do too.
+      ...(!held ? {
+        long_trip_discount_amount: Math.round((longTripRental + pricedRaw.longTripAddons) * 100) / 100,
+        long_trip_discount_addons: pricedRaw.longTripAddons,
+      } : {}),
       delivery_fee: priced.deliveryFee,
       security_deposit: priced.securityDeposit,
       promo_discount_amount: priced.promoDiscount,
@@ -635,7 +659,12 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
       updatePatch.promo_code = newPromo.code;
     }
 
-    const { error: updateError } = await adminClient.from('bookings').update(updatePatch).eq('id', bookingId);
+    let { error: updateError } = await adminClient.from('bookings').update(updatePatch).eq('id', bookingId);
+    if (updateError && /long_trip_discount/.test(updateError.message ?? '')) {
+      // Migration 0203 not run yet on this database: save the change without the long-trip columns.
+      const { long_trip_discount_amount: _a, long_trip_discount_addons: _b, ...withoutLongTrip } = updatePatch;
+      ({ error: updateError } = await adminClient.from('bookings').update(withoutLongTrip).eq('id', bookingId));
+    }
     if (updateError) {
       if (newPromo) {
         // Give the use back: the change wasn't saved, so the code wasn't used.

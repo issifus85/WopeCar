@@ -2,7 +2,7 @@ import { Alert } from 'react-native';
 import supabase, { edgeFunctionErrorMessage } from './supabase';
 import { notifyUser } from './adminNotify';
 import { sendBookingCancelledEmail, sendBookingConfirmedEmail } from './supabaseApi';
-import { getSelfDriveDeliveryFee, loadSelfDriveDeliveryFee, calculateSecurityDeposit, calculateRentalPricing, calculateWithDriver } from '../constants/pricing';
+import { getSelfDriveDeliveryFee, loadSelfDriveDeliveryFee, calculateSecurityDeposit, calculateRentalPricing, calculateWithDriver, modifyLengthOfStayTier, longTripAddonsDiscount } from '../constants/pricing';
 import { getDatePriceMap } from './carPricingApi';
 
 const BOOKING_SELECT = `
@@ -265,6 +265,8 @@ export function recomputeBookingCost(booking, { startDate, endDate, pickupTime, 
     dailyRate,
     getDatePrice: ctx.datePriceMap ? (iso) => ctx.datePriceMap[iso] : undefined,
     lengthOfStayDiscounts: car.length_of_stay_discounts ?? [],
+    // A change never gains a long-trip discount the first booking didn't have (same rule as modify-booking).
+    lengthOfStayTier: (billable) => modifyLengthOfStayTier(booking.long_trip_discount ?? null, car.length_of_stay_discounts ?? [], billable),
     discount: {
       enabled: !!car.discount_enabled,
       type: car.discount_type ?? 'percentage',
@@ -278,12 +280,14 @@ export function recomputeBookingCost(booking, { startDate, endDate, pickupTime, 
   const existingAddonNames = booking.addon_names ?? [];
   const existingAddonDays = booking.addon_days ?? [];
   const addonDefs = booking.cars?.regional_addons ?? [];
-  const addonsCost = existingAddonNames.reduce((sum, name, i) => {
+  const addonsGross = existingAddonNames.reduce((sum, name, i) => {
     const def = addonDefs.find((a) => a.name === name);
     if (!def) return sum;
     const cappedDays = Math.min(existingAddonDays[i] ?? pricing.billableDays, pricing.billableDays);
     return sum + (def.type === 'per_day' ? def.price * cappedDays : Number(def.price) || 0);
   }, 0);
+  // The long-trip discount covers the travel add-ons too.
+  const addonsCost = addonsGross - longTripAddonsDiscount(addonsGross, pricing.appliedLengthOfStayTier);
 
   const subtotal = rentalCost + addonsCost;
   // Waived when a WopeCar driver comes with the car - same as checkout.
@@ -319,7 +323,7 @@ export function recomputeBookingCost(booking, { startDate, endDate, pickupTime, 
   const totalCost = subtotal - promoDiscountAmount + deliveryFee + securityDeposit + wopecareTotalCost + withDriverTotalCost;
 
   return {
-    days: pricing.billableDays, rentalCost, addonsCost, deliveryFee, securityDeposit,
+    days: pricing.billableDays, rentalCost, longTripRental: pricing.lengthOfStayDiscountAmount, addonsCost, deliveryFee, securityDeposit,
     wopecareTotalCost, withDriverTotalCost, promoDiscountAmount, totalCost,
   };
 }
@@ -348,6 +352,7 @@ export async function modifyBooking(booking, fields) {
       pickupLocation: fields.pickupLocation,
       returnLocation: fields.returnLocation,
       rentalCost: costs.rentalCost,
+      longTripDiscountAmount: costs.longTripRental,
       addonsCost: costs.addonsCost,
       deliveryFee: costs.deliveryFee,
       securityDeposit: costs.securityDeposit,
