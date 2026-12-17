@@ -5,6 +5,8 @@ import {
   DEFAULT_GRACE_PERIOD_MINUTES,
   lengthOfStayLabel,
   nextLengthOfStayTier,
+  modifyLengthOfStayTier,
+  longTripAddonsDiscount,
 } from './pricing';
 
 function hoursFrom(date, hours) {
@@ -456,5 +458,41 @@ describe('long-trip discount labels', () => {
     expect(nextLengthOfStayTier(tiers, 13).minDays).toBe(14);
     expect(nextLengthOfStayTier(tiers, 28)).toBeNull();
     expect(nextLengthOfStayTier([], 5)).toBeNull();
+  });
+});
+
+describe('long-trip discount on modifications and add-ons', () => {
+  const tiers = [
+    { minDays: 14, type: 'percentage', value: 5 },
+    { minDays: 28, type: 'percentage', value: 10 },
+  ];
+
+  it('never gains a tier the first booking did not have', () => {
+    expect(modifyLengthOfStayTier(null, tiers, 15)).toBeNull();
+    expect(modifyLengthOfStayTier(null, tiers, 30)).toBeNull();
+  });
+
+  it('keeps the first booking tier, never a richer one', () => {
+    expect(modifyLengthOfStayTier(tiers[0], tiers, 30)).toEqual(tiers[0]);
+  });
+
+  it('drops to a lower tier, or none, when the trip gets too short', () => {
+    expect(modifyLengthOfStayTier(tiers[1], tiers, 20)).toEqual(tiers[0]);
+    expect(modifyLengthOfStayTier(tiers[0], tiers, 10)).toBeNull();
+  });
+
+  it('a modification prices the rental with the allowed tier only', () => {
+    const base = {
+      startDate: '2026-12-03', endDate: '2026-12-18', pickupTime: '9:00 AM', returnTime: '9:00 AM',
+      drivenBy: 'Self-drive', dailyRate: 1000, useGracePeriod: false, lengthOfStayDiscounts: tiers, appWideDiscount: null,
+    };
+    expect(calculateRentalPricing(base).rentalCost).toBe(14250);
+    expect(calculateRentalPricing({ ...base, lengthOfStayTier: (d) => modifyLengthOfStayTier(null, tiers, d) }).rentalCost).toBe(15000);
+  });
+
+  it('takes a percentage tier off travel add-ons too, a flat tier only off the rental', () => {
+    expect(longTripAddonsDiscount(2250, tiers[0])).toBe(112.5);
+    expect(longTripAddonsDiscount(2250, { minDays: 7, type: 'flat', value: 200 })).toBe(0);
+    expect(longTripAddonsDiscount(2250, null)).toBe(0);
   });
 });

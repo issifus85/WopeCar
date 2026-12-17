@@ -52,6 +52,11 @@ function normalizeSupabaseBooking(row) {
     // The promo used at checkout (null when none) - Modify Booking re-prices it against the new dates.
     promoCode: row.promo_code ?? null,
     promoDiscountAmount: Number(row.promo_discount_amount ?? 0),
+    // Long-trip tier the FIRST booking earned ({minDays,type,value} or null; a modification keeps it but never gains one) and what it
+    // takes off now (rental + travel add-ons; already inside totalCost).
+    longTripDiscount: row.long_trip_discount ?? null,
+    longTripDiscountAmount: Number(row.long_trip_discount_amount ?? 0),
+    longTripDiscountAddons: Number(row.long_trip_discount_addons ?? 0),
     billableDays: row.billable_days ?? null,
     // Still owed on a PAID booking whose total staff raised without taking payment (0 = settled).
     balanceDue: Number(row.balance_due ?? 0),
@@ -186,6 +191,8 @@ export function BookingsProvider({ children }) {
         pickupLocation: fields.pickupLocation,
         returnLocation: fields.returnLocation,
         rentalCost: fields.rentalCost,
+        // Long-trip discount taken off the rental (for the booking details breakdown); the server adds the add-on part.
+        longTripDiscountAmount: fields.longTripDiscountAmount,
         addonsCost: fields.addonsCost,
         deliveryFee: fields.deliveryFee,
         securityDeposit: fields.securityDeposit,

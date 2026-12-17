@@ -18,7 +18,8 @@ import {
   calculateWopeCareDailyRate, applyDriverMode,
   lengthOfStayLabel,
   describeLengthOfStayTier,
-  nextLengthOfStayTier } from '../../constants/pricing';
+  nextLengthOfStayTier,
+  longTripAddonsDiscount } from '../../constants/pricing';
 import { fetchCarById } from '../../services/carsApi';
 import { getDatePriceMap } from '../../services/carPricingApi';
 import { validatePromoCode } from '../../services/promoApi';
@@ -140,12 +141,15 @@ export default function CheckoutSummaryScreen() {
 
   const rentalCost = pricing?.rentalCost ?? 0;
   const baseRentalCost = pricing?.baseRentalCost ?? 0;
-  const hasDiscount = !!pricing && pricing.totalDiscount > 0;
   // The next long-trip tier this trip doesn't reach yet (e.g. "Book 14+ days to get 5% off").
   const nextTier = pricing && car ? nextLengthOfStayTier(car.lengthOfStayDiscounts, pricing.billableDays) : null;
-  const addonsCost = selectedAddons.reduce((sum, addon) => {
+  const addonsGross = selectedAddons.reduce((sum, addon) => {
     return sum + (addon.type === 'per_day' ? addon.price * addon.days : addon.price);
   }, 0);
+  // The long-trip discount covers the travel add-ons too (same % as the rental); one "Long-trip discount" row shows both parts.
+  const longTripAddons = longTripAddonsDiscount(addonsGross, pricing?.appliedLengthOfStayTier ?? null);
+  const longTripTotal = (pricing?.lengthOfStayDiscountAmount ?? 0) + longTripAddons;
+  const addonsCost = addonsGross - longTripAddons;
   const subtotal = rentalCost + addonsCost;
   // Waived when a WopeCar driver is already coming with the car - there's
   // no separate self-service handover left to charge a delivery fee for.
@@ -275,12 +279,8 @@ export default function CheckoutSummaryScreen() {
         <View style={styles.costCard}>
           <View style={styles.costRow}>
             <Text style={styles.costLabel}>Rental ({days} {days === 1 ? 'day' : 'days'})</Text>
-            <View style={styles.costValueGroup}>
-              {hasDiscount && (
-                <Text style={styles.strikethroughValue}>{formatCurrency(baseRentalCost, activeCurrency)}</Text>
-              )}
-              <Text style={styles.costValue}>{formatCurrency(rentalCost, activeCurrency)}</Text>
-            </View>
+            {/* Before discounts: the discount rows below are taken off, so the rows add up to the total. */}
+            <Text style={styles.costValue}>{formatCurrency(baseRentalCost, activeCurrency)}</Text>
           </View>
 
           {rateGroups.map((g) => (
@@ -292,10 +292,22 @@ export default function CheckoutSummaryScreen() {
             </View>
           ))}
 
-          {pricing?.lengthOfStayDiscountAmount > 0 && (
+
+          {selectedAddons.map((addon) => (
+            <View style={styles.costRow} key={addon.name}>
+              <Text style={styles.costLabel}>
+                {addon.name}{addon.type === 'per_day' ? ` x ${addon.days} ${addon.days === 1 ? 'day' : 'days'}` : ''}
+              </Text>
+              <Text style={styles.costValue}>
+                {formatCurrency(addon.type === 'per_day' ? addon.price * addon.days : addon.price, activeCurrency)}
+              </Text>
+            </View>
+          ))}
+
+          {longTripTotal > 0 && (
             <View style={styles.costRow}>
               <Text style={[styles.costLabel, styles.discountLabel]}>{lengthOfStayLabel(pricing.appliedLengthOfStayTier)}</Text>
-              <Text style={styles.discountValue}>-{formatCurrency(pricing.lengthOfStayDiscountAmount, activeCurrency)}</Text>
+              <Text style={styles.discountValue}>-{formatCurrency(longTripTotal, activeCurrency)}</Text>
             </View>
           )}
 
@@ -308,20 +320,9 @@ export default function CheckoutSummaryScreen() {
 
           {!!nextTier && (
             <Text style={styles.longTripHint}>
-              Book {nextTier.minDays}+ days to get {describeLengthOfStayTier(nextTier).replace(/ off .*$/, '')} off the rental.
+              Book {nextTier.minDays}+ days to get {describeLengthOfStayTier(nextTier).replace(/ off .*$/, '')} off the rental{selectedAddons.length && nextTier.type === 'percentage' ? ' and travel add-ons' : ''}.
             </Text>
           )}
-
-          {selectedAddons.map((addon) => (
-            <View style={styles.costRow} key={addon.name}>
-              <Text style={styles.costLabel}>
-                {addon.name}{addon.type === 'per_day' ? ` x ${addon.days} ${addon.days === 1 ? 'day' : 'days'}` : ''}
-              </Text>
-              <Text style={styles.costValue}>
-                {formatCurrency(addon.type === 'per_day' ? addon.price * addon.days : addon.price, activeCurrency)}
-              </Text>
-            </View>
-          ))}
 
           {!!draft.withDriver && (
             <View style={styles.costRow}>

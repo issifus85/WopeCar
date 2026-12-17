@@ -21,6 +21,9 @@ import {
   WOPECARE_PLANS,
   calculateWopeCareCost,
   hasTripStarted,
+  modifyLengthOfStayTier,
+  longTripAddonsDiscount,
+  lengthOfStayLabel,
 } from '../../constants/pricing';
 import { fetchCarById } from '../../services/carsApi';
 import { logBookingCancelled } from '../../services/analytics';
@@ -386,9 +389,11 @@ export default function BookingDetailScreen() {
       dailyRate: car.pricePerDay,
       getDatePrice: (iso) => datePriceMap[iso],
       lengthOfStayDiscounts: car.lengthOfStayDiscounts,
+      // A change never gains a long-trip discount the first booking didn't have (it can keep it, or drop to a lower tier if shortened).
+      lengthOfStayTier: (billable) => modifyLengthOfStayTier(booking?.longTripDiscount ?? null, car.lengthOfStayDiscounts, billable),
       discount: car.discount,
     });
-  }, [car, editStart, editEnd, editPickupTime, editReturnTime, datePriceMap]);
+  }, [car, editStart, editEnd, editPickupTime, editReturnTime, datePriceMap, booking?.longTripDiscount]);
 
   const days = pricing?.billableDays ?? 0;
 
@@ -407,7 +412,7 @@ export default function BookingDetailScreen() {
   // security_deposit as its own column, same shape checkout/payment.js's
   // original booking insert already writes.
   const recomputedBreakdown = useMemo(() => {
-    const fallback = { rentalCost: 0, addonsCost: 0, deliveryFee: 0, securityDeposit: 0, withDriverCost: 0, driverDailyRate: 0, driverDays: 0, promoDiscountAmount: 0, total: booking?.totalCost ?? 0 };
+    const fallback = { longTripRental: 0, rentalCost: 0, addonsCost: 0, deliveryFee: 0, securityDeposit: 0, withDriverCost: 0, driverDailyRate: 0, driverDays: 0, promoDiscountAmount: 0, total: booking?.totalCost ?? 0 };
     if (!car || !pricing || !days) return fallback;
     const rentalCost = pricing.rentalCost;
     // booking.addons ({name, days}[]) is the current shape; bookings made
@@ -427,7 +432,10 @@ export default function BookingDetailScreen() {
         return { ...addon, days: Math.min(selection.days, days) };
       })
       .filter(Boolean);
-    const addonsCost = addons.reduce((sum, a) => sum + (a.type === 'per_day' ? a.price * a.days : a.price), 0);
+    const addonsGross = addons.reduce((sum, a) => sum + (a.type === 'per_day' ? a.price * a.days : a.price), 0);
+    // The long-trip discount (if this booking keeps one) covers the travel add-ons too; modify-booking works out the same amount.
+    const longTripAddons = longTripAddonsDiscount(addonsGross, pricing.appliedLengthOfStayTier);
+    const addonsCost = addonsGross - longTripAddons;
     const subtotal = rentalCost + addonsCost;
     const isSelfDrive = car.drivenBy === 'Self-drive';
     // Waived when a WopeCar driver is already coming with the car - see
@@ -463,7 +471,7 @@ export default function BookingDetailScreen() {
       promoDiscountAmount = Math.min(subtotal, Math.max(0, raw));
     }
     const total = subtotal - promoDiscountAmount + deliveryFee + securityDeposit + recomputedWopeCareCost + withDriverCost;
-    return { rentalCost, addonsCost, deliveryFee, securityDeposit, withDriverCost, driverDailyRate, driverDays, promoDiscountAmount, total };
+    return { longTripRental: pricing.lengthOfStayDiscountAmount, rentalCost, addonsCost, deliveryFee, securityDeposit, withDriverCost, driverDailyRate, driverDays, promoDiscountAmount, total };
   }, [car, pricing, days, booking, originalDays, recomputedWopeCareCost, editWithDriver, editDriverDays, promoTerms, newPromo, canChooseDriver, legacyDriverBooking, midTripDriverAdd, driverDaysElapsed, addonsTouched, editAddons]);
 
   // A per-day travel add-on can't run longer than the trip: the smaller of calendar days and billed days, same cap as checkout.
@@ -582,6 +590,8 @@ export default function BookingDetailScreen() {
     pickupLocation: editPickupLocation,
     returnLocation: editReturnLocation,
     rentalCost: recomputedBreakdown.rentalCost,
+    // The long-trip discount taken off the rental (shown in booking details); the add-on part is worked out by modify-booking.
+    longTripDiscountAmount: recomputedBreakdown.longTripRental,
     addonsCost: recomputedBreakdown.addonsCost,
     deliveryFee: recomputedBreakdown.deliveryFee,
     securityDeposit: recomputedBreakdown.securityDeposit,
@@ -1365,6 +1375,15 @@ export default function BookingDetailScreen() {
       {mode === 'view' && (
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Payment</Text>
+          {booking.longTripDiscountAmount > 0 && (
+            <View style={styles.row}>
+              <Text style={[styles.rowLabel, styles.discountLabel]}>
+                {booking.longTripDiscount ? lengthOfStayLabel(booking.longTripDiscount) : 'Long-trip discount'}
+                {booking.longTripDiscountAddons > 0 ? ' on rental + travel add-ons' : ''}
+              </Text>
+              <Text style={[styles.rowValue, styles.discountValue]}>-{formatCurrency(booking.longTripDiscountAmount, activeCurrency)}</Text>
+            </View>
+          )}
           <View style={styles.row}>
             <Text style={styles.rowLabel}>Total Paid</Text>
             <Text style={styles.totalValue}>{formatCurrency(booking.totalCost, activeCurrency)}</Text>
@@ -1680,6 +1699,13 @@ function createStyles(colors) {
     color: colors.textPrimary,
     flexShrink: 1,
     textAlign: 'right',
+  },
+  discountLabel: {
+    color: colors.success,
+    flexShrink: 1,
+  },
+  discountValue: {
+    color: colors.success,
   },
   rowValueWithAction: {
     flexDirection: 'row',

@@ -15,7 +15,7 @@ import {
   getWithDriverFeePerDay,
   WOPECARE_PLANS,
   calculateWopeCareCost,
-  calculateWopeCareDailyRate,  applyDriverMode } from '../../constants/pricing';
+  calculateWopeCareDailyRate,  applyDriverMode, longTripAddonsDiscount } from '../../constants/pricing';
 import { fetchCarById } from '../../services/carsApi';
 import { getDatePriceMap } from '../../services/carPricingApi';
 import { redeemPromoCode } from '../../services/promoApi';
@@ -208,9 +208,14 @@ export default function CheckoutPaymentScreen() {
       })
       .filter(Boolean);
     const rentalCost = pricing.rentalCost;
-    const addonsCost = selectedAddons.reduce((sum, addon) => (
+    const addonsGross = selectedAddons.reduce((sum, addon) => (
       sum + (addon.type === 'per_day' ? addon.price * addon.days : addon.price)
     ), 0);
+    // The long-trip discount covers the travel add-ons too (same % as the rental) - see checkout/summary.js.
+    const longTripAddons = longTripAddonsDiscount(addonsGross, pricing.appliedLengthOfStayTier);
+    const addonsCost = addonsGross - longTripAddons;
+    const longTripDiscount = pricing.appliedLengthOfStayTier ?? null;
+    const longTripDiscountAmount = Math.round((pricing.lengthOfStayDiscountAmount + longTripAddons) * 100) / 100;
     const subtotal = rentalCost + addonsCost;
     // Waived when a WopeCar driver is already coming with the car - see
     // checkout/summary.js's identical formula.
@@ -241,6 +246,7 @@ export default function CheckoutPaymentScreen() {
       wopeCarePlanId, wopeCareDailyRate, wopeCareCost, wopeCareCoverage,
       withDriverDailyRate, withDriverCost, withDriverDays,
       billableDays: pricing.billableDays,
+      longTripDiscount, longTripDiscountAmount, longTripAddons,
     };
   };
 
@@ -314,6 +320,7 @@ export default function CheckoutPaymentScreen() {
           rentalCost, addonsCost, deliveryFee, securityDeposit, promoDiscountAmount,
           wopeCarePlanId, wopeCareDailyRate, wopeCareCost, wopeCareCoverage,
           withDriverDailyRate, withDriverCost, withDriverDays, billableDays,
+          longTripDiscount, longTripDiscountAmount, longTripAddons,
         } = await buildPricingBreakdown();
 
         // The amount charged (draft.totalCost, set on the Cost Breakdown
@@ -370,6 +377,10 @@ export default function CheckoutPaymentScreen() {
           addon_days: draft.addons.map((a) => a.days),
           rental_cost: rentalCost,
           addons_cost: addonsCost,
+          // The long-trip tier this first booking earned (modifications keep it but never gain one) and what it took off.
+          long_trip_discount: longTripDiscount,
+          long_trip_discount_amount: longTripDiscountAmount,
+          long_trip_discount_addons: longTripAddons,
           delivery_fee: deliveryFee,
           security_deposit: securityDeposit,
           promo_code: promoCode,
