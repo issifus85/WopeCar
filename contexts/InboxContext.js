@@ -603,9 +603,15 @@ export function InboxProvider({ children }) {
   }, [serverNotifications]);
 
   const markConversationUnread = useCallback((conversationId) => {
-    // Server conversations don't support marking unread server-side (no
-    // endpoint) - local-only conversations keep the existing behavior.
-    if (isServerConversationId(conversationId)) return;
+    // Server conversations: mark_conversation_unread (migration 0204) moves
+    // this user's own last_read_at back. Optimistic badge of at least 1 here;
+    // the next list poll replaces it with the real count.
+    if (isServerConversationId(conversationId)) {
+      const rawId = rawServerConversationId(conversationId);
+      setServerConversations((prev) => prev.map((c) => (c.id === rawId ? { ...c, unreadCount: Math.max(1, c.unreadCount ?? 0) } : c)));
+      conversationsApi.markConversationUnread(rawId).catch(() => {});
+      return;
+    }
     setData((prev) => {
       const conversations = prev.conversations.map((c) =>
         c.id === conversationId ? { ...c, unreadCount: Math.max(1, c.unreadCount) } : c

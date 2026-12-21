@@ -9,6 +9,7 @@ import * as conversationsApi from '../../services/conversationsApi';
 import { useInbox } from '../../contexts/InboxContext';
 import FilterTabs from './FilterTabs';
 import BadgeStatus from './BadgeStatus';
+import SwipeableRow from '../SwipeableRow';
 
 const LIST_POLL_MS = 15000;
 
@@ -114,6 +115,32 @@ export default function ConversationListScreen({ category, title, subtitle, back
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  // Swipe left on a row: "Unread" puts a chat you opened back to unread (for you only - read state is per staff member, so
+  // colleagues who haven't opened it still see it unread), so it stays flagged for whoever should pick it up. "Read" clears it.
+  const setUnreadLocally = useCallback((id, unreadCount) => {
+    setConversations((prev) => {
+      const next = prev.map((c) => (c.id === id ? { ...c, unreadCount } : c));
+      if (category === 'support_ops') reportSupportUnread(next.reduce((sum, c) => sum + (c.unreadCount ?? 0), 0));
+      return next;
+    });
+  }, [category, reportSupportUnread]);
+
+  const readAction = (conversation) => (conversation.unreadCount > 0
+    ? {
+      label: 'Read', icon: 'mail-open-outline', color: colors.teal,
+      onPress: () => {
+        setUnreadLocally(conversation.id, 0);
+        conversationsApi.markConversationRead(conversation.id).catch(() => {}).finally(load);
+      },
+    }
+    : {
+      label: 'Unread', icon: 'mail-unread-outline', color: colors.warning,
+      onPress: () => {
+        setUnreadLocally(conversation.id, 1);
+        conversationsApi.markConversationUnread(conversation.id).catch(() => {}).finally(load);
+      },
+    });
+
   const tabCounts = useMemo(() => ({
     all: conversations.length,
     unread: conversations.filter((c) => c.unreadCount > 0).length,
@@ -151,9 +178,13 @@ export default function ConversationListScreen({ category, title, subtitle, back
           data={filteredConversations}
           keyExtractor={(item) => String(item.id)}
           renderItem={({ item }) => (
-            <TouchableOpacity onPress={() => router.push({ pathname: `/staff-inbox/${item.id}`, params: { from: category } })}>
+            <SwipeableRow
+              colors={colors}
+              onPress={() => router.push({ pathname: `/staff-inbox/${item.id}`, params: { from: category } })}
+              actions={[readAction(item)]}
+            >
               <ConversationRow conversation={item} styles={styles} colors={colors} />
-            </TouchableOpacity>
+            </SwipeableRow>
           )}
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
@@ -219,11 +250,6 @@ function createStyles(colors) {
       padding: 12,
       backgroundColor: colors.surface,
       borderRadius: 12,
-      marginBottom: 10,
-      shadowColor: colors.shadow,
-      shadowOpacity: 0.05,
-      shadowRadius: 6,
-      elevation: 2,
     },
     avatarPlaceholder: {
       width: 44,
