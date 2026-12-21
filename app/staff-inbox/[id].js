@@ -130,7 +130,9 @@ export default function StaffConversationScreen() {
   const threadMessages = useMemo(() => messages.map((m) => ({
     id: m.id,
     conversationId: m.conversationId,
-    senderId: m.senderId === user?.id ? 'me' : m.senderId,
+    // An after-hours auto-reply is the system talking, not this staffer, even when it was sent from their account - show it
+    // on the customer-facing side as "WopeCar Support · Auto-reply" with no read receipt, so the chat never looks answered.
+    senderId: m.senderId === user?.id && !m.isAutoReply ? 'me' : m.senderId,
     senderName: m.senderName,
     text: m.body,
     attachmentType: m.attachmentType ?? null,

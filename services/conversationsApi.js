@@ -45,6 +45,7 @@ function normalizeMessage(raw) {
     attachmentUrl: raw.attachment_url ?? null,
     attachmentMeta: raw.attachment_meta ?? null,
     replyToId: raw.reply_to_message_id ?? null,
+    isAutoReply: !!raw.is_auto_reply,
     createdAt: raw.created_at,
   };
 }
@@ -141,6 +142,16 @@ export async function sendMessage(id, body, attachment = null, replyToId = null)
  */
 export async function markConversationRead(id) {
   const { error } = await supabase.rpc('mark_conversation_read', { p_conversation_id: id });
+  if (error) throw error;
+}
+
+/**
+ * mark_conversation_unread(p_conversation_id) - migration 0204. Only changes
+ * the caller's own read state (other staff are unaffected), so a chat someone
+ * opened by mistake shows as unread again for them until they reopen it.
+ */
+export async function markConversationUnread(id) {
+  const { error } = await supabase.rpc('mark_conversation_unread', { p_conversation_id: id });
   if (error) throw error;
 }
 
