@@ -52,8 +52,16 @@ export function quoteSenderName(message) {
   return message.senderName || (message.senderId === 'support' ? 'WopeCar Support' : 'Message');
 }
 
-function formatMessageTime(iso) {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Date + time on every message and read receipt, e.g. "21 Dec, 3:45 PM" ("21 Dec 2025, 3:45 PM" outside the current year).
+// The date part is built by hand so it reads the same on every phone, whatever its locale.
+export function formatMessageTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const year = d.getFullYear() === new Date().getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}, ${time}`;
 }
 
 // Delivered/Read status only ever shows on the viewer's own sent messages
