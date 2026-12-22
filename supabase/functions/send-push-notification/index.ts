@@ -65,10 +65,9 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return jsonResponse({ error: 'Missing Authorization header.' }, 401);
-    }
+    // No early "missing Authorization" return: supabase-js with an sb_secret_
+    // key sends only the apikey header, so server callers arrive without one.
+    const authHeader = req.headers.get('Authorization') ?? '';
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const anonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -84,6 +83,9 @@ Deno.serve(async (req) => {
       req.headers.get('apikey') === serviceRoleKey ||
       (await isTrustedInternalCaller(req));
     if (!isTrustedInternalCall) {
+      if (!authHeader) {
+        return jsonResponse({ error: 'Missing Authorization header.' }, 401);
+      }
       const callerClient = createClient(supabaseUrl, anonKey, {
         global: { headers: { Authorization: authHeader } },
       });
