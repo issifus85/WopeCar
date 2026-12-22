@@ -30,7 +30,7 @@
 // Deploy with: supabase functions deploy send-unpaid-booking-reminders --no-verify-jwt
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { isTrustedInternalCaller, unauthorizedResponse } from '../_shared/cronAuth.ts';
+import { getInternalSecret, isTrustedInternalCaller, unauthorizedResponse } from '../_shared/cronAuth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -259,6 +259,9 @@ Deno.serve(async (req) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const resendApiKey = Deno.env.get('RESEND_API_KEY');
     const admin = createClient(supabaseUrl, serviceRoleKey);
+    // send-push-notification rejects a bare service-role invoke (401 "Invalid
+    // or expired session" on prod, Dec 22 2026); the internal secret passes.
+    const internalSecret = await getInternalSecret();
     const now = Date.now();
 
     // Reminder 1: still pending and unpaid, 2-23 hours old.
@@ -345,6 +348,7 @@ Deno.serve(async (req) => {
 
           await admin.functions
             .invoke('send-push-notification', {
+              headers: { 'x-cron-secret': internalSecret ?? '' },
               body: { notifications: [{ userId: renterId, title: msg.pushTitle, body: msg.pushBody, data: { url: `/car/${group[0].car_id}` } }] },
             })
             .catch(() => {});
