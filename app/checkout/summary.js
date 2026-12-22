@@ -142,7 +142,7 @@ export default function CheckoutSummaryScreen() {
   const rentalCost = pricing?.rentalCost ?? 0;
   const baseRentalCost = pricing?.baseRentalCost ?? 0;
   // The next long-trip tier this trip doesn't reach yet (e.g. "Book 14+ days to get 5% off").
-  const nextTier = pricing && car ? nextLengthOfStayTier(car.lengthOfStayDiscounts, pricing.billableDays) : null;
+  const nextTier = pricing && car ? nextLengthOfStayTier(car.lengthOfStayDiscounts, (pricing.tripDays ?? pricing.billableDays)) : null;
   const addonsGross = selectedAddons.reduce((sum, addon) => {
     return sum + (addon.type === 'per_day' ? addon.price * addon.days : addon.price);
   }, 0);

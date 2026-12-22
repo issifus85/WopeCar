@@ -287,6 +287,53 @@ describe('calculateRentalPricing - length-of-stay discount', () => {
     expect(result.lengthOfStayDiscountAmount).toBe(560);
     expect(result.rentalCost).toBe(2240);
   });
+
+  it('counts calendar days, not 12-hour shifts, for a continuous driver trip', () => {
+    // 26 Dec 10 AM -> 9 Jan 10 AM: 28 billed 12-hour shifts, but a 14-day trip - so 7+ days, not 28+.
+    const result = calculateRentalPricing({
+      startDate: '2026-12-26',
+      endDate: '2027-01-09',
+      pickupTime: '10:00 AM',
+      returnTime: '10:00 AM',
+      drivenBy: 'Chauffeur',
+      dailyRate: 100,
+      lengthOfStayDiscounts: tiers,
+    });
+    expect(result.billableDays).toBe(28);
+    expect(result.tripDays).toBe(14);
+    expect(result.appliedLengthOfStayTier.minDays).toBe(7);
+    expect(result.lengthOfStayDiscountAmount).toBe(280);
+  });
+
+  it('counts each date hired for a daytime driver trip', () => {
+    // 7 AM - 9 PM is 14 hours a day (2 shifts) over 7 dates: 14 billed shifts, 7 trip days.
+    const result = calculateRentalPricing({
+      startDate: '2026-09-01',
+      endDate: '2026-09-07',
+      pickupTime: '7:00 AM',
+      returnTime: '9:00 PM',
+      drivenBy: 'Chauffeur',
+      dailyRate: 100,
+      lengthOfStayDiscounts: [{ minDays: 14, type: 'percentage', value: 5 }, ...tiers],
+    });
+    expect(result.billableDays).toBe(14);
+    expect(result.tripDays).toBe(7);
+    expect(result.appliedLengthOfStayTier.minDays).toBe(7);
+  });
+
+  it('passes trip days to a modification tier function', () => {
+    const seen = [];
+    calculateRentalPricing({
+      startDate: '2026-12-26',
+      endDate: '2027-01-09',
+      pickupTime: '10:00 AM',
+      returnTime: '10:00 AM',
+      drivenBy: 'Chauffeur',
+      dailyRate: 100,
+      lengthOfStayTier: (d) => { seen.push(d); return null; },
+    });
+    expect(seen).toEqual([14]);
+  });
 });
 
 describe('calculateRentalPricing - blanket discount', () => {
