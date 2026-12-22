@@ -53,7 +53,7 @@ create table if not exists public.checkout_exit_feedback (
   car_ids        uuid[] not null default '{}',
   renter_id      uuid references auth.users(id) on delete set null,
   trigger        text not null check (trigger in ('save_for_later', 'leave')),
-  reason         text not null check (reason in ('price_higher', 'deposit_too_high', 'still_comparing', 'payment_page_failed')),
+  reason         text not null check (reason in ('price_higher', 'have_question', 'still_comparing', 'payment_page_failed')),
   note           text check (note is null or char_length(note) <= 140),
   total_cost     numeric,
   device         text check (device is null or device in ('mobile', 'tablet', 'desktop')),
@@ -93,7 +93,7 @@ set search_path = public
 as $$
 begin
   if p_trigger is null or p_trigger not in ('save_for_later', 'leave') then return; end if;
-  if p_reason is null or p_reason not in ('price_higher', 'deposit_too_high', 'still_comparing', 'payment_page_failed') then return; end if;
+  if p_reason is null or p_reason not in ('price_higher', 'have_question', 'still_comparing', 'payment_page_failed') then return; end if;
   if p_cart_group_id is not null and exists (select 1 from checkout_exit_feedback where cart_group_id = p_cart_group_id) then return; end if;
 
   insert into checkout_exit_feedback (booking_ref, cart_group_id, car_ids, renter_id, trigger, reason, note, total_cost, device)
