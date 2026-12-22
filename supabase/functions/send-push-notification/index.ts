@@ -24,7 +24,7 @@
 // because that key is never shipped to any client (mobile app or admin
 // web) - only other server-side Edge Functions ever hold it.
 //
-// Deploy with: supabase functions deploy send-push-notification
+// Deploy with: supabase functions deploy send-push-notification --no-verify-jwt
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { isTrustedInternalCaller } from '../_shared/cronAuth.ts';
@@ -51,23 +51,13 @@ function chunk<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
-// With the new sb_secret_ API keys the gateway swaps the caller's key for a
-// JWT it mints ("sb-api-key-compatibility: minted"), so a server-side
-// functions.invoke() no longer arrives with the raw service-role key as its
-// bearer and the comparison above failed: every cron/server push 401'd
-// (83 in 24h on prod, Dec 22 2026). This function is deployed with
-// verify_jwt = true, so the gateway has already checked the JWT's signature
-// before we get here; trusting its role claim is safe.
-function isServiceRoleJwt(token: string): boolean {
-  const parts = token.split('.');
-  if (parts.length !== 3) return false;
-  try {
-    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return payload?.role === 'service_role';
-  } catch {
-    return false;
-  }
-}
+// Deployed with verify_jwt = FALSE (Dec 22 2026). With the new sb_secret_
+// API keys the gateway mints a JWT for server-to-server calls and its JWT
+// check 401'd every cron/server push before this code ran (83 in 24h on
+// prod). This function does its own auth below: the raw service-role key,
+// the internal x-cron-secret, or a real signed-in admin session (getUser
+// validates the token with Auth), so the gateway check adds nothing.
+// Deploy with: supabase functions deploy send-push-notification --no-verify-jwt
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -92,7 +82,6 @@ Deno.serve(async (req) => {
     const isTrustedInternalCall =
       bearer === serviceRoleKey ||
       req.headers.get('apikey') === serviceRoleKey ||
-      isServiceRoleJwt(bearer) ||
       (await isTrustedInternalCaller(req));
     if (!isTrustedInternalCall) {
       const callerClient = createClient(supabaseUrl, anonKey, {
@@ -100,6 +89,13 @@ Deno.serve(async (req) => {
       });
       const { data: { user }, error: getUserError } = await callerClient.auth.getUser();
       if (getUserError || !user) {
+        // Which kind of caller got refused (no key material logged).
+        console.error('send-push-notification 401', JSON.stringify({
+          bearerKind: bearer.startsWith('sb_') ? bearer.slice(0, 10) : bearer.split('.').length === 3 ? 'jwt' : 'other',
+          apikeyKind: (req.headers.get('apikey') ?? '').slice(0, 10) || null,
+          compat: req.headers.get('sb-api-key-compatibility'),
+          envKeyKind: serviceRoleKey.startsWith('sb_') ? 'sb_secret' : 'jwt',
+        }));
         return jsonResponse({ error: 'Invalid or expired session.' }, 401);
       }
 
