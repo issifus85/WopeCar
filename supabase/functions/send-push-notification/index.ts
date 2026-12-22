@@ -89,6 +89,13 @@ Deno.serve(async (req) => {
       });
       const { data: { user }, error: getUserError } = await callerClient.auth.getUser();
       if (getUserError || !user) {
+        // Which kind of caller got refused (no key material logged).
+        console.error('send-push-notification 401', JSON.stringify({
+          bearerKind: bearer.startsWith('sb_') ? bearer.slice(0, 10) : bearer.split('.').length === 3 ? 'jwt' : 'other',
+          apikeyKind: (req.headers.get('apikey') ?? '').slice(0, 10) || null,
+          compat: req.headers.get('sb-api-key-compatibility'),
+          envKeyKind: serviceRoleKey.startsWith('sb_') ? 'sb_secret' : 'jwt',
+        }));
         return jsonResponse({ error: 'Invalid or expired session.' }, 401);
       }
 
