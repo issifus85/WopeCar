@@ -40,7 +40,7 @@
 // Reuses PAYSTACK_SECRET_KEY and RESEND_API_KEY, same as the other
 // payment/email functions.
 
-import { computeModifyPricing, modifyLengthOfStayTier, type LengthOfStayTier } from '../_shared/modifyPricing.ts';
+import { computeModifyPricing, longTripDays, modifyLengthOfStayTier, type LengthOfStayTier } from '../_shared/modifyPricing.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { combineDateAndTime } from '../_shared/time.ts';
 import { isTrustedInternalCaller } from '../_shared/cronAuth.ts';
@@ -521,7 +521,8 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
     const longTripTier = modifyLengthOfStayTier(
       (booking.long_trip_discount as LengthOfStayTier | null) ?? null,
       (carRow?.length_of_stay_discounts as LengthOfStayTier[] | null) ?? null,
-      newBillableDays,
+      // Calendar days, not billed units (a driver trip bills 12-hour shifts).
+      longTripDays(driveType, newBillableDays, combineDateAndTime(startDate, pickupTime, '10:00'), combineDateAndTime(endDate, returnTime, '10:00')),
     );
     let longTripRental = 0;
     if (longTripTier) {

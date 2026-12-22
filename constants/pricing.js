@@ -496,6 +496,18 @@ function combineDateAndTime(date, time) {
   return combined;
 }
 
+// The calendar length of a driver (chauffeur) trip, for long-trip tiers. A daytime hire (return time of day later than pickup, e.g.
+// 7 AM-7 PM) is one day per date hired; a continuous or overnight hire is its length in whole 24-hour days, rounded up. Same rule in
+// modify-booking (_shared/modifyPricing.ts) and the website (lib/data/pricing.ts).
+export function chauffeurTripDays(pickupAt, returnAt, durationMinutes) {
+  const dailyMinutes = returnAt.getHours() * MINUTES_PER_HOUR + returnAt.getMinutes() - (pickupAt.getHours() * MINUTES_PER_HOUR + pickupAt.getMinutes());
+  const calendarDays = Math.round(
+    (Date.UTC(returnAt.getFullYear(), returnAt.getMonth(), returnAt.getDate()) - Date.UTC(pickupAt.getFullYear(), pickupAt.getMonth(), pickupAt.getDate())) / 86400000
+  ) + 1;
+  if (dailyMinutes > 0 && calendarDays >= 1) return calendarDays;
+  return Math.max(1, Math.ceil(durationMinutes / (24 * MINUTES_PER_HOUR)));
+}
+
 // Picks the richest length-of-stay tier the trip qualifies for (highest
 // minDays that's still <= billableDays) - tiers don't stack, matching
 // Airbnb's own weekly/monthly discount behavior (a 30-night stay gets the
@@ -652,6 +664,10 @@ export function calculateRentalPricing({
     }
   }
 
+  // Long-trip tiers ("10% off 28+ days") count calendar days, not billing units: a driver trip bills 12-hour shifts, so 10 AM to 10 AM over
+  // 14 days is 28 billed units but a 14-day trip. Self-drive bills 24-hour days, so its trip days are its billable days.
+  const tripDays = isChauffeur ? chauffeurTripDays(pickupAt, returnAt, durationMinutes) : billableDays;
+
   const pickupDateOnly = new Date(pickupAt.getFullYear(), pickupAt.getMonth(), pickupAt.getDate());
   const dailyBreakdown = [];
   let baseRentalCost = 0;
@@ -664,8 +680,8 @@ export function calculateRentalPricing({
   }
 
   const appliedLengthOfStayTier = typeof lengthOfStayTier === 'function'
-    ? lengthOfStayTier(billableDays)
-    : lengthOfStayTier !== undefined ? lengthOfStayTier : pickLengthOfStayTier(lengthOfStayDiscounts, billableDays);
+    ? lengthOfStayTier(tripDays)
+    : lengthOfStayTier !== undefined ? lengthOfStayTier : pickLengthOfStayTier(lengthOfStayDiscounts, tripDays);
   const lengthOfStayDiscountAmount = appliedLengthOfStayTier
     ? discountAmount(baseRentalCost, appliedLengthOfStayTier)
     : 0;
@@ -697,6 +713,7 @@ export function calculateRentalPricing({
     durationHours: durationMinutes / MINUTES_PER_HOUR,
     cycleHours,
     billableDays,
+    tripDays,
     dailyRate,
     dailyBreakdown,
     baseRentalCost,
