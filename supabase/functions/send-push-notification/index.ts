@@ -51,6 +51,24 @@ function chunk<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
+// With the new sb_secret_ API keys the gateway swaps the caller's key for a
+// JWT it mints ("sb-api-key-compatibility: minted"), so a server-side
+// functions.invoke() no longer arrives with the raw service-role key as its
+// bearer and the comparison above failed: every cron/server push 401'd
+// (83 in 24h on prod, Dec 22 2026). This function is deployed with
+// verify_jwt = true, so the gateway has already checked the JWT's signature
+// before we get here; trusting its role claim is safe.
+function isServiceRoleJwt(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return payload?.role === 'service_role';
+  } catch {
+    return false;
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -70,7 +88,12 @@ Deno.serve(async (req) => {
 
     // Trusted internal callers: server code holding the service-role key, or a DB function / cron job that presents the
     // internal secret (e.g. invite_conversation_participant telling someone they were added to a chat).
-    const isTrustedInternalCall = authHeader.replace(/^Bearer\s+/i, '') === serviceRoleKey || (await isTrustedInternalCaller(req));
+    const bearer = authHeader.replace(/^Bearer\s+/i, '');
+    const isTrustedInternalCall =
+      bearer === serviceRoleKey ||
+      req.headers.get('apikey') === serviceRoleKey ||
+      isServiceRoleJwt(bearer) ||
+      (await isTrustedInternalCaller(req));
     if (!isTrustedInternalCall) {
       const callerClient = createClient(supabaseUrl, anonKey, {
         global: { headers: { Authorization: authHeader } },
