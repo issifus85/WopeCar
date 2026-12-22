@@ -29,7 +29,7 @@
 // CTA links to https://wopecar.com/cart (the saved-bookings list).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { isTrustedInternalCaller, unauthorizedResponse } from '../_shared/cronAuth.ts';
+import { getInternalSecret, isTrustedInternalCaller, unauthorizedResponse } from '../_shared/cronAuth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -115,6 +115,9 @@ Deno.serve(async (req) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const resendApiKey = Deno.env.get('RESEND_API_KEY');
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    // send-push-notification rejects a bare service-role invoke (401 on prod,
+    // Dec 22 2026); the internal secret passes its trusted-caller check.
+    const internalSecret = await getInternalSecret();
 
     // Remind while the hold is still live: 3+ hours after saving, and at least
     // an hour before expires_at (holds last ~24h, app_settings hold hours).
@@ -171,6 +174,7 @@ Deno.serve(async (req) => {
       if (renterId) {
         await adminClient.functions
           .invoke('send-push-notification', {
+            headers: { 'x-cron-secret': internalSecret ?? '' },
             body: {
               notifications: [{
                 userId: renterId,
