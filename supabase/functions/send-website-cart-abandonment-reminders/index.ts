@@ -15,18 +15,18 @@
 //
 // Fires once per saved cart (grouped by cart_group_id where present, since
 // "Save & Pay Later" can save several cars in one group - see migration
-// 0095_pending_invoices_promo_and_cart_group.sql), 3-5 days after it was
-// created, guarded by abandonment_reminder_sent_at (a plain IS NULL check,
-// not a lookback - this is a one-time nudge, not a recurring one like the
-// app's cart/national-id reminders).
+// 0095_pending_invoices_promo_and_cart_group.sql), 3+ hours after it was
+// saved and while the hold is still live (1+ hour before expires_at), guarded
+// by abandonment_reminder_sent_at (a plain IS NULL check). Holds are voided at
+// expiry by quickbooks-reconcile, so the original 3-5 day window (written when
+// voiding was lazy) never matched anything; changed Dec 22 2026 (0205). Runs
+// hourly.
 //
-// Email only - no in-app/push surface exists for a website checkout draft.
+// Email + push (push only reaches renters with the app installed).
 //
 // Deploy with: supabase functions deploy send-website-cart-abandonment-reminders --no-verify-jwt
 // Reuses the same RESEND_API_KEY secret as every other email function.
-// CTA links to the interim wopecar-website.vercel.app domain, same reason
-// as every other website link from a backend email right now: wopecar.com
-// DNS still points at the old Laravel site (see [[email_universal_link_todo]]).
+// CTA links to https://wopecar.com/cart (the saved-bookings list).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { isTrustedInternalCaller, unauthorizedResponse } from '../_shared/cronAuth.ts';
@@ -116,16 +116,21 @@ Deno.serve(async (req) => {
     const resendApiKey = Deno.env.get('RESEND_API_KEY');
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
 
-    const fiveDaysAgo = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
-    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    // Remind while the hold is still live: 3+ hours after saving, and at least
+    // an hour before expires_at (holds last ~24h, app_settings hold hours).
+    // The old 3-5 day window never matched anything once holds started being
+    // voided at expiry (last send Oct 26 2026).
+    const now = Date.now();
+    const threeHoursAgo = new Date(now - 3 * 60 * 60 * 1000).toISOString();
+    const inOneHour = new Date(now + 60 * 60 * 1000).toISOString();
 
     const { data: rows, error } = await adminClient
       .from('pending_invoices')
-      .select('id, booking_ref, car_id, cart_group_id, created_at, cars(name), renter:renter_id(email, full_name)')
+      .select('id, booking_ref, renter_id, car_id, cart_group_id, created_at, expires_at, cars(name), renter:renter_id(email, full_name)')
       .is('resolution', null)
       .is('abandonment_reminder_sent_at', null)
-      .gte('created_at', fiveDaysAgo)
-      .lte('created_at', threeDaysAgo);
+      .lte('created_at', threeHoursAgo)
+      .gt('expires_at', inOneHour);
     if (error) throw error;
 
     // Group by cart_group_id (falling back to the row's own id when a
@@ -152,12 +157,30 @@ Deno.serve(async (req) => {
           subject: carNames.length > 1 ? 'Your saved cars are still waiting' : `${carNames[0]} is still waiting for you`,
           html: buildEmailHtml({
             heading: 'Finish your booking',
-            intro: `You saved ${carNames.length > 1 ? 'these cars' : carNames[0]} for later on WopeCar but haven't completed payment yet.`,
+            intro: `You saved ${carNames.length > 1 ? 'these cars' : carNames[0]} for later on WopeCar but haven't completed payment yet. Your hold ends soon, so pay now to keep your dates.`,
             rows: carNames.map((name, i): [string, string] => [`Car ${i + 1}`, name]),
-            ctaHref: 'https://wopecar-website.vercel.app/cart',
+            ctaHref: 'https://wopecar.com/cart',
             ctaLabel: 'Complete Booking',
           }),
         }).catch(() => {});
+      }
+
+      // Push too, for renters who also have the app (it lists saved bookings
+      // in Cart since WopeCar #13). No token = silently nothing.
+      const renterId = (first as { renter_id?: string }).renter_id;
+      if (renterId) {
+        await adminClient.functions
+          .invoke('send-push-notification', {
+            body: {
+              notifications: [{
+                userId: renterId,
+                title: 'Your saved booking expires soon',
+                body: `${carNames.length > 1 ? 'Your saved cars are' : `${carNames[0]} is`} still on hold. Pay now to keep your dates.`,
+                data: { url: '/(tabs)/cart' },
+              }],
+            },
+          })
+          .catch(() => {});
       }
 
       for (const row of groupRows) {
