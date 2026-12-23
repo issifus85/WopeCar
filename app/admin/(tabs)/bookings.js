@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, FlatList, RefreshControl, ActivityIndicator, Modal, Pressable } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, FlatList, RefreshControl, ActivityIndicator, Modal, Pressable, TextInput } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FONTS } from '../../../constants/theme';
@@ -21,6 +21,29 @@ const STATUS_TONE = { pending: 'warning', confirmed: 'success', cancelled: 'erro
 function parseDateOnly(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return new Date(y, m - 1, d);
+}
+
+// Client-side search over the bookings already loaded for the current tab
+// (listBookings returns the whole tab, no paging). Matches the booking ref
+// (so "2131" finds WC-2026-2131), renter name, email and phone, and car
+// name. Phone matching ignores spaces, dashes and a leading + so
+// "024 123 4567" finds "0241234567".
+function matchesSearch(booking, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const fields = [
+    booking.booking_ref,
+    booking.renter?.full_name,
+    booking.renter?.email,
+    booking.cars?.name,
+  ];
+  if (fields.some((f) => f && String(f).toLowerCase().includes(q))) return true;
+  const qDigits = q.replace(/\D/g, '');
+  if (qDigits.length >= 4) {
+    const phoneDigits = (booking.renter?.phone || '').replace(/\D/g, '');
+    if (phoneDigits.includes(qDigits)) return true;
+  }
+  return false;
 }
 
 function BookingCard({ booking, onPress, styles, colors }) {
@@ -81,6 +104,8 @@ export default function AdminBookingsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [search, setSearch] = useState('');
 
   const today = stripTime(new Date());
   const [calendarMonth, setCalendarMonth] = useState(today);
@@ -124,6 +149,16 @@ export default function AdminBookingsScreen() {
 
   const goToMonth = (offset) => {
     setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + offset, 1));
+  };
+
+  const visibleBookings = useMemo(
+    () => (search.trim() ? bookings.filter((b) => matchesSearch(b, search)) : bookings),
+    [bookings, search],
+  );
+
+  const toggleSearch = () => {
+    if (isSearchOpen) setSearch('');
+    setIsSearchOpen(!isSearchOpen);
   };
 
   const cells = useMemo(() => buildMonthGrid(calendarMonth), [calendarMonth]);
@@ -200,7 +235,37 @@ export default function AdminBookingsScreen() {
             <Ionicons name="reorder-three" size={18} color={viewMode === 'compact' ? colors.white : colors.textPrimary} />
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={[styles.searchButton, isSearchOpen && styles.searchButtonActive]}
+          onPress={toggleSearch}
+          accessibilityLabel={isSearchOpen ? 'Close search' : 'Search bookings'}
+        >
+          <Ionicons name={isSearchOpen ? 'close' : 'search'} size={18} color={isSearchOpen ? colors.white : colors.textPrimary} />
+        </TouchableOpacity>
       </View>
+
+      {isSearchOpen && (
+        <View style={styles.searchWrap}>
+          <Ionicons name="search" size={18} color={colors.textSubtle} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search name, booking ID, phone, car..."
+            placeholderTextColor={colors.textSubtle}
+            value={search}
+            onChangeText={setSearch}
+            autoFocus
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            clearButtonMode="while-editing"
+          />
+        </View>
+      )}
+      {!!search.trim() && (
+        <Text style={styles.searchCount}>
+          {visibleBookings.length} {visibleBookings.length === 1 ? 'booking' : 'bookings'} found{tab !== 'all' ? ' in this tab' : ''}
+        </Text>
+      )}
 
       {!!error && <Text style={styles.errorText}>{error}</Text>}
     </>
@@ -212,7 +277,7 @@ export default function AdminBookingsScreen() {
         <ActivityIndicator size="large" color={colors.teal} style={styles.loading} />
       ) : (
         <FlatList
-          data={bookings}
+          data={visibleBookings}
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
             viewMode === 'compact' ? (
@@ -234,8 +299,16 @@ export default function AdminBookingsScreen() {
           ListHeaderComponent={listHeader}
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} tintColor={colors.teal} />}
-          ListEmptyComponent={<Text style={styles.emptyText}>No bookings.</Text>}
+          ListEmptyComponent={
+            <Text style={styles.emptyText}>
+              {search.trim()
+                ? `No bookings match "${search.trim()}"${tab !== 'all' ? '. Try the All tab.' : '.'}`
+                : 'No bookings.'}
+            </Text>
+          }
         />
       )}
 
@@ -394,7 +467,42 @@ function createStyles(colors) {
       borderRadius: 8,
       padding: 3,
       gap: 2,
+    },
+    searchButton: {
+      backgroundColor: colors.divider,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+      marginLeft: 6,
       marginRight: 16,
+    },
+    searchButtonActive: {
+      backgroundColor: colors.teal,
+    },
+    searchWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      backgroundColor: colors.surface,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    searchInput: {
+      flex: 1,
+      fontFamily: FONTS.regular,
+      fontSize: 14,
+      color: colors.textPrimary,
+      paddingVertical: 0,
+    },
+    searchCount: {
+      fontFamily: FONTS.regular,
+      fontSize: 12,
+      color: colors.textSubtle,
+      marginBottom: 8,
     },
     viewToggleButton: {
       paddingHorizontal: 10,
