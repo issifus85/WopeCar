@@ -507,7 +507,7 @@ export default function CheckoutDatesScreen() {
               <Text style={styles.driverTitle}>Add a WopeCar driver</Text>
               <Text style={styles.driverDesc}>
                 {withDriver
-                  ? 'Driver included: billed per 12 hours, no delivery fee, GHS 500 flat security deposit, from 1 day.'
+                  ? 'Driver included: one 12-hour shift a day, no delivery fee, GHS 500 flat security deposit, from 1 day.'
                   : `Prefer not to drive? Add a driver for +${formatCurrency(driverFeePerDay, activeCurrency)}/day. Without one, self-drive needs ${getMinBookingDays('Self-drive')} days or more.`}
               </Text>
             </View>
@@ -705,7 +705,7 @@ export default function CheckoutDatesScreen() {
         visible={pendingDriverChoice !== null}
         title={pendingDriverChoice ? 'Add a driver?' : 'Remove the driver?'}
         message={pendingDriverChoice
-          ? 'A driver changes how the booking is counted and priced (12-hour billing, flat deposit, no delivery fee), so your dates and times will be cleared - please pick them again.'
+          ? 'A driver changes how the booking is counted and priced (12-hour shift days, flat deposit, no delivery fee), so your dates and times will be cleared - please pick them again.'
           : `Without a driver the self-drive rules apply (24-hour days, ${getMinBookingDays('Self-drive')}-day minimum, delivery fee, self-drive hours), so your dates and times will be cleared - please pick them again.`}
         confirmLabel={pendingDriverChoice ? 'Add Driver' : 'Remove Driver'}
         cancelLabel="Keep as is"

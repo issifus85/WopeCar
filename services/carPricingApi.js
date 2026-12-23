@@ -18,7 +18,7 @@ export async function listDatePrices(carId, { fromDate, toDate } = {}) {
 
 /** {iso: price} lookup map, ready to hand to calculateRentalPricing's getDatePrice. */
 export async function getDatePriceMap(carId, range) {
-  // A continuous overnight chauffeur hire bills a 12-hour cycle per half day, so it can bill MORE days than the dates it spans (each priced
+  // A chauffeur day of more than 12 hours (e.g. 6 AM-10 PM) bills two days per date, so it can bill MORE days than the dates it spans (each priced
   // against startDate + i): fetch past the end date by the trip length so those extra days pick up their custom price instead of the base rate.
   let effective = range;
   if (range?.fromDate && range?.toDate) {

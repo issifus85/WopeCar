@@ -134,7 +134,7 @@ export default function CheckoutAddonsScreen() {
               <Ionicons name="person-circle-outline" size={22} color={colors.teal} />
               <View style={styles.addonInfo}>
                 <Text style={styles.addonName}>WopeCar driver included</Text>
-                <Text style={styles.addonType}>Chosen on the first step - covers your whole trip, billed per 12 hours</Text>
+                <Text style={styles.addonType}>Chosen on the first step - covers your whole trip, one 12-hour shift a day</Text>
               </View>
               <Text style={styles.addonPrice}>+{formatCurrency(withDriverFeePerDay, activeCurrency)}/day</Text>
             </View>

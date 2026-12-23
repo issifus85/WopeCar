@@ -28,8 +28,8 @@ export function modifyLengthOfStayTier(locked: LengthOfStayTier | null | undefin
 
 /**
  * The trip length long-trip tiers count: calendar days, not billing units. A driver (chauffeur) trip bills 12-hour shifts, so 10 AM to 10 AM
- * over 14 days is 28 billed units but a 14-day trip. Daytime hire (return time of day later than pickup) = one day per date hired; a
- * continuous or overnight hire = its length in 24-hour days, rounded up. Self-drive keeps its billable days. Same rule in the app's
+ * over 14 days used to bill 28 units. Daytime hire (return time of day later than pickup) = one day per date hired; a continuous or
+ * overnight hire = one day per date (return date included), never more than its 12-hour cycles. Self-drive keeps its billable days. Same rule in the app's
  * constants/pricing.js (chauffeurTripDays) and the website's lib/data/pricing.ts.
  */
 export function longTripDays(driveType: string | null, billableDays: number, pickupAt: Date, returnAt: Date): number {
@@ -39,7 +39,8 @@ export function longTripDays(driveType: string | null, billableDays: number, pic
   const dailyMinutes = returnAt.getHours() * 60 + returnAt.getMinutes() - (pickupAt.getHours() * 60 + pickupAt.getMinutes());
   const calendarDays = Math.round((Date.UTC(returnAt.getFullYear(), returnAt.getMonth(), returnAt.getDate()) - Date.UTC(pickupAt.getFullYear(), pickupAt.getMonth(), pickupAt.getDate())) / 86400000) + 1;
   if (dailyMinutes > 0 && calendarDays >= 1) return calendarDays;
-  return Math.max(1, Math.ceil(minutes / 1440));
+  // Continuous: one day per calendar date (return date included), never more than the 12-hour cycles.
+  return Math.max(1, Math.min(calendarDays, Math.ceil(minutes / 720)));
 }
 
 /** The long-trip discount on travel add-ons: a percentage tier takes the same % off them; a flat tier is a fixed amount off the rental only. */

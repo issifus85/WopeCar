@@ -497,7 +497,8 @@ function combineDateAndTime(date, time) {
 }
 
 // The calendar length of a driver (chauffeur) trip, for long-trip tiers. A daytime hire (return time of day later than pickup, e.g.
-// 7 AM-7 PM) is one day per date hired; a continuous or overnight hire is its length in whole 24-hour days, rounded up. Same rule in
+// 7 AM-7 PM) is one day per date hired; a continuous or overnight hire is one day per date too (return date included), never more than
+// its 12-hour cycles. Same rule in
 // modify-booking (_shared/modifyPricing.ts) and the website (lib/data/pricing.ts).
 export function chauffeurTripDays(pickupAt, returnAt, durationMinutes) {
   const dailyMinutes = returnAt.getHours() * MINUTES_PER_HOUR + returnAt.getMinutes() - (pickupAt.getHours() * MINUTES_PER_HOUR + pickupAt.getMinutes());
@@ -505,7 +506,8 @@ export function chauffeurTripDays(pickupAt, returnAt, durationMinutes) {
     (Date.UTC(returnAt.getFullYear(), returnAt.getMonth(), returnAt.getDate()) - Date.UTC(pickupAt.getFullYear(), pickupAt.getMonth(), pickupAt.getDate())) / 86400000
   ) + 1;
   if (dailyMinutes > 0 && calendarDays >= 1) return calendarDays;
-  return Math.max(1, Math.ceil(durationMinutes / (24 * MINUTES_PER_HOUR)));
+  // Continuous: one day per calendar date (return date included), never more than the 12-hour cycles - the same count it is billed at.
+  return Math.max(1, Math.min(calendarDays, Math.ceil(durationMinutes / (CHAUFFEUR_CYCLE_HOURS * MINUTES_PER_HOUR))));
 }
 
 // Picks the richest length-of-stay tier the trip qualifies for (highest
@@ -661,6 +663,11 @@ export function calculateRentalPricing({
     ) + 1;
     if (dailyMinutes > 0 && calendarDays >= 1) {
       billableDays = calendarDays * Math.max(1, Math.ceil(dailyMinutes / cycleMinutes));
+    } else if (calendarDays >= 1) {
+      // Continuous / overnight hire (return time of day at or before pickup, e.g. 10 AM to 10 AM): the driver works ONE 12-hour shift a
+      // day, and the return date counts as a day - so one day per calendar date (26 Dec 10 AM - 9 Jan 10 AM is 15 days, not 28). Never more
+      // than the 12-hour cycles it spans, so a single overnight shift (7 PM - 7 AM) is still 1 day.
+      billableDays = Math.max(1, Math.min(calendarDays, billableDays));
     }
   }
 

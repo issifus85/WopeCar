@@ -999,7 +999,7 @@ export default function BookingDetailScreen() {
               {midTripDriverAdd
                 ? 'Your trip has already started: a driver is charged from today until your return date. Your delivery fee and security deposit stay the same.'
                 : editWithDriver
-                ? 'A driver switches this booking to our chauffeur rules: billed per 12 hours, no delivery fee, GHS 500 flat security deposit, chauffeur pickup times.'
+                ? 'A driver switches this booking to our chauffeur rules: billed per day (one 12-hour shift a day), no delivery fee, GHS 500 flat security deposit, chauffeur pickup times.'
                 : 'Without a driver the self-drive rules apply again: 24-hour days, 3-day minimum, the delivery fee, the standard deposit and self-drive pickup times.'}
             </Text>
           )}
