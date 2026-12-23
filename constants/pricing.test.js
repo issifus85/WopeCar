@@ -115,12 +115,12 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
     expect(result.rentalCost).toBe(dailyRate);
   });
 
-  it('bills 2 days once duration exceeds 12 hours', () => {
+  it('bills a same-day hire longer than 12 hours as 1 day (one shift a day)', () => {
     const startDate = '2026-08-01T08:00:00';
     const endDate = hoursFrom(startDate, 13);
     const result = calculateRentalPricing({ startDate, endDate, drivenBy, dailyRate });
-    expect(result.billableDays).toBe(2);
-    expect(result.rentalCost).toBe(dailyRate * 2);
+    expect(result.billableDays).toBe(1);
+    expect(result.rentalCost).toBe(dailyRate);
   });
 
   it('does not apply a grace period, even when requested', () => {
@@ -133,7 +133,7 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
       dailyRate,
       useGracePeriod: true,
     });
-    expect(result.billableDays).toBe(2);
+    expect(result.billableDays).toBe(1);
   });
 
   it('reports the 12-hour cycle length', () => {
@@ -144,6 +144,11 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
       dailyRate,
     });
     expect(result.cycleHours).toBe(CHAUFFEUR_CYCLE_HOURS);
+  });
+
+  it('bills a single overnight shift (7 PM - 7 AM) as 1 day', () => {
+    const result = calculateRentalPricing({ startDate: '2026-12-01', endDate: '2026-12-02', pickupTime: '7:00 PM', returnTime: '7:00 AM', drivenBy, dailyRate });
+    expect(result.billableDays).toBe(1);
   });
 
   it('bills a multi-day daytime hire per calendar day (7 AM-7 PM for 4 days = 4 days, not 7 cycles)', () => {
@@ -158,7 +163,7 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
     expect(result.billableDays).toBe(4);
   });
 
-  it('adds a cycle for every day when the daily hire is longer than 12 hours', () => {
+  it('bills one day per date even when the daily hire is longer than 12 hours', () => {
     const result = calculateRentalPricing({
       startDate: '2026-11-24',
       endDate: '2026-11-27',
@@ -167,11 +172,11 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
       drivenBy,
       dailyRate,
     });
-    expect(result.billableDays).toBe(8);
+    expect(result.billableDays).toBe(4);
   });
 
-  it('bills across multiple 12h cycles using real pickup/return time slots', () => {
-    // Pickup 6:00 PM day 1, return 6:00 PM day 3 = exactly 48 hours = 4 cycles.
+  it('bills a continuous hire at one 12-hour shift per day, not one per 12 hours', () => {
+    // Pickup 6:00 PM day 1, return 6:00 PM day 3: one shift per calendar date, return date included = 3 days (was 4 cycles).
     const result = calculateRentalPricing({
       startDate: '2026-08-01',
       endDate: '2026-08-03',
@@ -181,7 +186,7 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
       dailyRate,
     });
     expect(result.durationHours).toBe(48);
-    expect(result.billableDays).toBe(4);
+    expect(result.billableDays).toBe(3);
   });
 });
 
@@ -288,8 +293,8 @@ describe('calculateRentalPricing - length-of-stay discount', () => {
     expect(result.rentalCost).toBe(2240);
   });
 
-  it('counts calendar days, not 12-hour shifts, for a continuous driver trip', () => {
-    // 26 Dec 10 AM -> 9 Jan 10 AM: 28 billed 12-hour shifts, but a 14-day trip - so 7+ days, not 28+.
+  it('bills and tiers a 26 Dec - 9 Jan continuous driver trip as 15 days', () => {
+    // 26 Dec 10 AM -> 9 Jan 10 AM: one 12-hour shift per date, return date included = 15 days (was 28) - so the 7+ tier, not 28+.
     const result = calculateRentalPricing({
       startDate: '2026-12-26',
       endDate: '2027-01-09',
@@ -299,14 +304,14 @@ describe('calculateRentalPricing - length-of-stay discount', () => {
       dailyRate: 100,
       lengthOfStayDiscounts: tiers,
     });
-    expect(result.billableDays).toBe(28);
-    expect(result.tripDays).toBe(14);
+    expect(result.billableDays).toBe(15);
+    expect(result.tripDays).toBe(15);
     expect(result.appliedLengthOfStayTier.minDays).toBe(7);
-    expect(result.lengthOfStayDiscountAmount).toBe(280);
+    expect(result.lengthOfStayDiscountAmount).toBe(150);
   });
 
   it('counts each date hired for a daytime driver trip', () => {
-    // 7 AM - 9 PM is 14 hours a day (2 shifts) over 7 dates: 14 billed shifts, 7 trip days.
+    // 7 AM - 9 PM is 14 hours a day over 7 dates: still one shift a day, 7 billed, 7 trip days.
     const result = calculateRentalPricing({
       startDate: '2026-09-01',
       endDate: '2026-09-07',
@@ -316,7 +321,7 @@ describe('calculateRentalPricing - length-of-stay discount', () => {
       dailyRate: 100,
       lengthOfStayDiscounts: [{ minDays: 14, type: 'percentage', value: 5 }, ...tiers],
     });
-    expect(result.billableDays).toBe(14);
+    expect(result.billableDays).toBe(7);
     expect(result.tripDays).toBe(7);
     expect(result.appliedLengthOfStayTier.minDays).toBe(7);
   });
@@ -332,7 +337,7 @@ describe('calculateRentalPricing - length-of-stay discount', () => {
       dailyRate: 100,
       lengthOfStayTier: (d) => { seen.push(d); return null; },
     });
-    expect(seen).toEqual([14]);
+    expect(seen).toEqual([15]);
   });
 });
 
@@ -450,7 +455,7 @@ describe('driver mode - a self-drive car booked WITH a WopeCar driver follows th
       // [label, start, end, pickup, return, units]
       ['same-day daytime hire 7AM-7PM', '2026-12-01', '2026-12-01', '7:00 AM', '7:00 PM', 1],
       ['3 calendar days, 7AM-7PM each', '2026-12-01', '2026-12-03', '7:00 AM', '7:00 PM', 3],
-      ['overnight, 10AM to 10AM next day (24h)', '2026-12-01', '2026-12-02', '10:00 AM', '10:00 AM', 2],
+      ['overnight, 10AM to 10AM next day (24h): one shift per date', '2026-12-01', '2026-12-02', '10:00 AM', '10:00 AM', 2],
     ];
     for (const [label, s, e, pt, rt, units] of cases) {
       const p = price(car, s, e, pt, rt);

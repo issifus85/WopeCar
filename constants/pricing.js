@@ -432,8 +432,8 @@ export function getMinBookingDays(drivenBy) {
 //     pickup time of day (a daytime hire, e.g. 7:00 AM-7:00 PM): then each
 //     calendar day is its own hire of that many hours - 4 calendar days of
 //     7 AM-7 PM bill 4 days, not the 7 cycles that 84 continuous hours would
-//     (the nights in between are not hired). Hours beyond 12 in a day add a
-//     cycle for every day. Overnight / same-clock-time rentals (return time
+//     (the nights in between are not hired). One 12-hour shift a day: a
+//     day longer than 12 hours is still 1 day per date. Overnight / same-clock-time rentals (return time
 //     at or before the pickup time) are continuous, as before.
 // A configurable grace period (default 29 minutes) only applies to the
 // self-drive cycle, absorbing minor lateness at each 24h boundary so a
@@ -497,7 +497,8 @@ function combineDateAndTime(date, time) {
 }
 
 // The calendar length of a driver (chauffeur) trip, for long-trip tiers. A daytime hire (return time of day later than pickup, e.g.
-// 7 AM-7 PM) is one day per date hired; a continuous or overnight hire is its length in whole 24-hour days, rounded up. Same rule in
+// 7 AM-7 PM) is one day per date hired; a continuous or overnight hire is one day per date too (return date included), never more than
+// its 12-hour cycles. Same rule in
 // modify-booking (_shared/modifyPricing.ts) and the website (lib/data/pricing.ts).
 export function chauffeurTripDays(pickupAt, returnAt, durationMinutes) {
   const dailyMinutes = returnAt.getHours() * MINUTES_PER_HOUR + returnAt.getMinutes() - (pickupAt.getHours() * MINUTES_PER_HOUR + pickupAt.getMinutes());
@@ -505,7 +506,8 @@ export function chauffeurTripDays(pickupAt, returnAt, durationMinutes) {
     (Date.UTC(returnAt.getFullYear(), returnAt.getMonth(), returnAt.getDate()) - Date.UTC(pickupAt.getFullYear(), pickupAt.getMonth(), pickupAt.getDate())) / 86400000
   ) + 1;
   if (dailyMinutes > 0 && calendarDays >= 1) return calendarDays;
-  return Math.max(1, Math.ceil(durationMinutes / (24 * MINUTES_PER_HOUR)));
+  // Continuous: one day per calendar date (return date included), never more than the 12-hour cycles - the same count it is billed at.
+  return Math.max(1, Math.min(calendarDays, Math.ceil(durationMinutes / (CHAUFFEUR_CYCLE_HOURS * MINUTES_PER_HOUR))));
 }
 
 // Picks the richest length-of-stay tier the trip qualifies for (highest
@@ -660,7 +662,13 @@ export function calculateRentalPricing({
       (Date.UTC(returnAt.getFullYear(), returnAt.getMonth(), returnAt.getDate()) - Date.UTC(pickupAt.getFullYear(), pickupAt.getMonth(), pickupAt.getDate())) / 86400000
     ) + 1;
     if (dailyMinutes > 0 && calendarDays >= 1) {
-      billableDays = calendarDays * Math.max(1, Math.ceil(dailyMinutes / cycleMinutes));
+      // Daytime hire: one day per date, however long the day (one 12-hour shift a day - a 6 AM-8:30 PM day is still 1).
+      billableDays = calendarDays;
+    } else if (calendarDays >= 1) {
+      // Continuous / overnight hire (return time of day at or before pickup, e.g. 10 AM to 10 AM): the driver works ONE 12-hour shift a
+      // day, and the return date counts as a day - so one day per calendar date (26 Dec 10 AM - 9 Jan 10 AM is 15 days, not 28). Never more
+      // than the 12-hour cycles it spans, so a single overnight shift (7 PM - 7 AM) is still 1 day.
+      billableDays = Math.max(1, Math.min(calendarDays, billableDays));
     }
   }
 
