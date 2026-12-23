@@ -115,12 +115,12 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
     expect(result.rentalCost).toBe(dailyRate);
   });
 
-  it('bills 2 days once duration exceeds 12 hours', () => {
+  it('bills a same-day hire longer than 12 hours as 1 day (one shift a day)', () => {
     const startDate = '2026-08-01T08:00:00';
     const endDate = hoursFrom(startDate, 13);
     const result = calculateRentalPricing({ startDate, endDate, drivenBy, dailyRate });
-    expect(result.billableDays).toBe(2);
-    expect(result.rentalCost).toBe(dailyRate * 2);
+    expect(result.billableDays).toBe(1);
+    expect(result.rentalCost).toBe(dailyRate);
   });
 
   it('does not apply a grace period, even when requested', () => {
@@ -133,7 +133,7 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
       dailyRate,
       useGracePeriod: true,
     });
-    expect(result.billableDays).toBe(2);
+    expect(result.billableDays).toBe(1);
   });
 
   it('reports the 12-hour cycle length', () => {
@@ -163,7 +163,7 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
     expect(result.billableDays).toBe(4);
   });
 
-  it('adds a cycle for every day when the daily hire is longer than 12 hours', () => {
+  it('bills one day per date even when the daily hire is longer than 12 hours', () => {
     const result = calculateRentalPricing({
       startDate: '2026-11-24',
       endDate: '2026-11-27',
@@ -172,7 +172,7 @@ describe('calculateRentalPricing - Chauffeur-Driven (12-hour cycle)', () => {
       drivenBy,
       dailyRate,
     });
-    expect(result.billableDays).toBe(8);
+    expect(result.billableDays).toBe(4);
   });
 
   it('bills a continuous hire at one 12-hour shift per day, not one per 12 hours', () => {
@@ -311,7 +311,7 @@ describe('calculateRentalPricing - length-of-stay discount', () => {
   });
 
   it('counts each date hired for a daytime driver trip', () => {
-    // 7 AM - 9 PM is 14 hours a day (2 shifts) over 7 dates: 14 billed shifts, 7 trip days.
+    // 7 AM - 9 PM is 14 hours a day over 7 dates: still one shift a day, 7 billed, 7 trip days.
     const result = calculateRentalPricing({
       startDate: '2026-09-01',
       endDate: '2026-09-07',
@@ -321,7 +321,7 @@ describe('calculateRentalPricing - length-of-stay discount', () => {
       dailyRate: 100,
       lengthOfStayDiscounts: [{ minDays: 14, type: 'percentage', value: 5 }, ...tiers],
     });
-    expect(result.billableDays).toBe(14);
+    expect(result.billableDays).toBe(7);
     expect(result.tripDays).toBe(7);
     expect(result.appliedLengthOfStayTier.minDays).toBe(7);
   });

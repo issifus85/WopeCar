@@ -432,8 +432,8 @@ export function getMinBookingDays(drivenBy) {
 //     pickup time of day (a daytime hire, e.g. 7:00 AM-7:00 PM): then each
 //     calendar day is its own hire of that many hours - 4 calendar days of
 //     7 AM-7 PM bill 4 days, not the 7 cycles that 84 continuous hours would
-//     (the nights in between are not hired). Hours beyond 12 in a day add a
-//     cycle for every day. Overnight / same-clock-time rentals (return time
+//     (the nights in between are not hired). One 12-hour shift a day: a
+//     day longer than 12 hours is still 1 day per date. Overnight / same-clock-time rentals (return time
 //     at or before the pickup time) are continuous, as before.
 // A configurable grace period (default 29 minutes) only applies to the
 // self-drive cycle, absorbing minor lateness at each 24h boundary so a
@@ -662,7 +662,8 @@ export function calculateRentalPricing({
       (Date.UTC(returnAt.getFullYear(), returnAt.getMonth(), returnAt.getDate()) - Date.UTC(pickupAt.getFullYear(), pickupAt.getMonth(), pickupAt.getDate())) / 86400000
     ) + 1;
     if (dailyMinutes > 0 && calendarDays >= 1) {
-      billableDays = calendarDays * Math.max(1, Math.ceil(dailyMinutes / cycleMinutes));
+      // Daytime hire: one day per date, however long the day (one 12-hour shift a day - a 6 AM-8:30 PM day is still 1).
+      billableDays = calendarDays;
     } else if (calendarDays >= 1) {
       // Continuous / overnight hire (return time of day at or before pickup, e.g. 10 AM to 10 AM): the driver works ONE 12-hour shift a
       // day, and the return date counts as a day - so one day per calendar date (26 Dec 10 AM - 9 Jan 10 AM is 15 days, not 28). Never more
