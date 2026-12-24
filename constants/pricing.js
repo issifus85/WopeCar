@@ -734,6 +734,100 @@ export function calculateRentalPricing({
   };
 }
 
+// --- Modifications: days already booked keep their price -----------------
+// Yusif, Dec 24 2026: when a booking is changed, the days it already had keep the price the renter booked them at; only days that are
+// new to the trip are charged at today's rates. A later price change (e.g. the December +5% removed on Dec 22) must never move the
+// price of days already booked, up or down. WC-2026-5090 booked Dec 20-23 at 1,785/day, was extended to Dec 24 and was re-priced at
+// 1,700 for all 5 days - it should have been 4 x 1,785 + 1 x 1,700.
+//
+// `pricing` is calculateRentalPricing() for the NEW dates (it carries today's per-date rates, the long-trip tier the change may use
+// and the car's listing discount). `original` is what the booking holds now:
+//   - startDate, billableDays: the days it was priced for (start date + N billed days, the same days calculateRentalPricing walks)
+//   - rentalCost: the rental it was charged (net of its long-trip and listing discounts)
+//   - longTripRental: the long-trip discount inside that rental (bookings.long_trip_discount_amount - long_trip_discount_addons)
+//   - tier: the long-trip tier that rental was priced with (null for none)
+// A day kept from the old dates costs its share of the old rental (so whatever discounts it had stay as they were); a new day costs
+// today's rate with today's discounts. Only if the change moves the trip to a different long-trip tier (shortened below it) are the kept
+// days re-discounted at the new tier. A trip moved to entirely new dates has no kept days and is priced at today's rates as before.
+export function keepBookedDayPrices(pricing, original) {
+  const oldDays = Math.round(Number(original?.billableDays));
+  const oldRental = Number(original?.rentalCost);
+  if (!pricing || !original?.startDate || !(oldDays > 0) || !Number.isFinite(oldRental) || oldRental < 0) return pricing;
+  const start = parseDateOnly(String(original.startDate).slice(0, 10));
+  const oldDates = new Set();
+  for (let i = 0; i < oldDays; i++) {
+    oldDates.add(toISODate(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
+  }
+  const kept = pricing.dailyBreakdown.filter((d) => oldDates.has(d.date));
+  if (!kept.length) return pricing;
+  const added = pricing.dailyBreakdown.filter((d) => !oldDates.has(d.date));
+
+  const oldTier = original.tier ?? null;
+  const newTier = pricing.appliedLengthOfStayTier ?? null;
+  const sameTier = (!oldTier && !newTier)
+    || (!!oldTier && !!newTier && oldTier.type === newTier.type && Number(oldTier.value) === Number(newTier.value));
+  const pct = (t) => (t?.type === 'percentage' ? Math.min(Math.max(Number(t.value) / 100, 0), 0.99) : 0);
+
+  const share = kept.length / oldDays;
+  let keptRental = oldRental * share;
+  let keptLongTrip = Math.max(0, Number(original.longTripRental) || 0) * share;
+  if (!sameTier) {
+    // Undo the old tier on the kept days, then apply the one the changed trip gets.
+    const keptBeforeTier = oldTier?.type === 'percentage' ? keptRental / (1 - pct(oldTier)) : keptRental + keptLongTrip;
+    keptLongTrip = keptBeforeTier * pct(newTier);
+    keptRental = keptBeforeTier - keptLongTrip;
+  }
+
+  // New days: today's rate, less the long-trip tier, less the car's listing discount (the same share calculateRentalPricing took off).
+  const addedBase = added.reduce((sum, d) => sum + d.rate, 0);
+  const addedLongTrip = addedBase * pct(newTier);
+  const afterLengthOfStay = pricing.baseRentalCost - pricing.lengthOfStayDiscountAmount;
+  const listingFactor = afterLengthOfStay > 0 ? pricing.rentalCost / afterLengthOfStay : 1;
+  const addedRental = (addedBase - addedLongTrip) * listingFactor;
+
+  const keptRate = (keptRental + keptLongTrip) / kept.length;
+  let rental = keptRental + addedRental;
+  let longTrip = keptLongTrip + addedLongTrip;
+  // A flat tier (none are set today) the kept days don't already carry comes off the whole rental once.
+  if (newTier?.type === 'flat' && !sameTier) {
+    const flat = Math.min(Math.max(Number(newTier.value) || 0, 0), rental);
+    rental -= flat;
+    longTrip += flat;
+  }
+
+  const round2 = (n) => Math.round(n * 100) / 100;
+  return {
+    ...pricing,
+    dailyBreakdown: pricing.dailyBreakdown.map((d) => (oldDates.has(d.date) ? { ...d, rate: round2(keptRate), booked: true } : d)),
+    keptDays: kept.length,
+    addedDays: added.length,
+    lengthOfStayDiscountAmount: round2(longTrip),
+    rentalCost: round2(rental),
+  };
+}
+
+// The `original` keepBookedDayPrices() needs, from a booking as stored. The tier its rental was priced with is the one a modification
+// would get for the booking's CURRENT dates (the first booking's tier, or a lower one if an earlier change shortened it).
+export function bookedRentalForModify({
+  startDate, endDate, pickupTime, returnTime, drivenBy, billableDays, rentalCost, longTripDiscountAmount, longTripDiscountAddons,
+  lockedTier, carTiers,
+}) {
+  if (!startDate || !endDate || rentalCost == null) return null;
+  const current = calculateRentalPricing({
+    startDate, endDate, pickupTime, returnTime, drivenBy,
+    lengthOfStayTier: (tripDays) => modifyLengthOfStayTier(lockedTier ?? null, carTiers ?? [], tripDays),
+  });
+  const longTripRental = Math.max(0, (Number(longTripDiscountAmount) || 0) - (Number(longTripDiscountAddons) || 0));
+  return {
+    startDate,
+    billableDays: Number(billableDays) > 0 ? Number(billableDays) : current.billableDays,
+    rentalCost: Number(rentalCost),
+    longTripRental,
+    // A booking whose stored discount is 0 was not discounted, whatever its tier says (e.g. made before tiers existed).
+    tier: longTripRental > 0 ? current.appliedLengthOfStayTier : null,
+  };
+}
+
 // --- WopeCare (damage protection add-on) -------------------------------
 // WopeCare is a WopeCar-direct damage protection benefit offered at
 // checkout - explicitly NOT insurance. Rate is a percentage of the car's

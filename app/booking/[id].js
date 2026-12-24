@@ -15,6 +15,8 @@ import {
   getWithDriverFeePerDay,
   calculateSecurityDeposit,
   calculateRentalPricing,
+  keepBookedDayPrices,
+  bookedRentalForModify,
   calculateWithDriver,
   clampDriverDays,
   getMinBookingDays,
@@ -380,7 +382,7 @@ export default function BookingDetailScreen() {
 
   const pricing = useMemo(() => {
     if (!car || !editStart || !editEnd || !editPickupTime || !editReturnTime) return null;
-    return calculateRentalPricing({
+    const repriced = calculateRentalPricing({
       startDate: editStart,
       endDate: editEnd,
       pickupTime: editPickupTime,
@@ -393,7 +395,22 @@ export default function BookingDetailScreen() {
       lengthOfStayTier: (billable) => modifyLengthOfStayTier(booking?.longTripDiscount ?? null, car.lengthOfStayDiscounts, billable),
       discount: car.discount,
     });
-  }, [car, editStart, editEnd, editPickupTime, editReturnTime, datePriceMap, booking?.longTripDiscount]);
+    // Days the booking already has keep the price they were booked at; only new days are charged at today's rates (modify-booking,
+    // the website and wopecar-admin do the same).
+    return keepBookedDayPrices(repriced, bookedRentalForModify({
+      startDate: booking?.startDate,
+      endDate: booking?.endDate,
+      pickupTime: booking?.pickupTime,
+      returnTime: booking?.returnTime,
+      drivenBy: booking?.driveType ?? car.drivenBy,
+      billableDays: booking?.billableDays,
+      rentalCost: booking?.rentalCost,
+      longTripDiscountAmount: booking?.longTripDiscountAmount,
+      longTripDiscountAddons: booking?.longTripDiscountAddons,
+      lockedTier: booking?.longTripDiscount ?? null,
+      carTiers: car.lengthOfStayDiscounts,
+    }));
+  }, [car, editStart, editEnd, editPickupTime, editReturnTime, datePriceMap, booking]);
 
   const days = pricing?.billableDays ?? 0;
 
