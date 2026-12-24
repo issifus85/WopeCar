@@ -386,6 +386,27 @@ export async function fetchUnavailableCarIds(startDate, endDate) {
 }
 
 /**
+ * Every row of get_booked_dates_for_cars() for these cars. PostgREST caps a
+ * response at 1,000 rows and drops the rest silently; for the whole fleet
+ * that once hid the newest bookings and showed booked cars as "Available"
+ * (Dec 23 2026, fixed server-side in 0208). Paging here keeps it right if
+ * the fleet's future bookings ever pass the cap. The RPC orders its rows
+ * (0208), so the pages don't overlap.
+ */
+const BOOKED_DATES_PAGE = 1000;
+async function fetchBookedDatesForCars(carIds) {
+  const rows = [];
+  for (let from = 0; ; from += BOOKED_DATES_PAGE) {
+    const { data, error } = await supabase
+      .rpc('get_booked_dates_for_cars', { p_car_ids: carIds })
+      .range(from, from + BOOKED_DATES_PAGE - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < BOOKED_DATES_PAGE) return rows;
+  }
+}
+
+/**
  * "Available" / "Available from <date>" for a card/detail badge - mirrors
  * wopecar-website's lib/data/cars.ts getAvailabilityInfo() exactly (same
  * get_booked_dates_for_cars RPC + availability-blocked query, same 90-day
@@ -406,11 +427,10 @@ export async function getAvailabilityInfo(carIds) {
   horizon.setDate(horizon.getDate() + 90);
   const horizonISO = toISODate(horizon);
 
-  const [bookedRes, blockedRes] = await Promise.all([
-    supabase.rpc('get_booked_dates_for_cars', { p_car_ids: carIds }),
+  const [bookedRows, blockedRes] = await Promise.all([
+    fetchBookedDatesForCars(carIds),
     supabase.from('availability').select('car_id, date').eq('status', 'blocked').in('car_id', carIds).gte('date', todayISO).lte('date', horizonISO),
   ]);
-  if (bookedRes.error) throw bookedRes.error;
   if (blockedRes.error) throw blockedRes.error;
 
   const blockedByCarId = new Map();
@@ -419,7 +439,7 @@ export async function getAvailabilityInfo(carIds) {
     set.add(date);
     blockedByCarId.set(carId, set);
   };
-  (bookedRes.data ?? []).forEach((row) => {
+  bookedRows.forEach((row) => {
     if (row.date >= todayISO && row.date <= horizonISO) addRow(row.car_id, row.date);
   });
   (blockedRes.data ?? []).forEach((row) => addRow(row.car_id, row.date));
