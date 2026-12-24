@@ -57,6 +57,8 @@ function normalizeSupabaseBooking(row) {
     longTripDiscount: row.long_trip_discount ?? null,
     longTripDiscountAmount: Number(row.long_trip_discount_amount ?? 0),
     longTripDiscountAddons: Number(row.long_trip_discount_addons ?? 0),
+    // The rental the booking was charged (net of its discounts) - a modification keeps this price for the days already booked.
+    rentalCost: row.rental_cost != null ? Number(row.rental_cost) : null,
     billableDays: row.billable_days ?? null,
     // Still owed on a PAID booking whose total staff raised without taking payment (0 = settled).
     balanceDue: Number(row.balance_due ?? 0),

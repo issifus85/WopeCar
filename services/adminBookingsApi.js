@@ -2,7 +2,7 @@ import { Alert } from 'react-native';
 import supabase, { edgeFunctionErrorMessage } from './supabase';
 import { notifyUser } from './adminNotify';
 import { sendBookingCancelledEmail, sendBookingConfirmedEmail } from './supabaseApi';
-import { getSelfDriveDeliveryFee, loadSelfDriveDeliveryFee, calculateSecurityDeposit, calculateRentalPricing, calculateWithDriver, modifyLengthOfStayTier, longTripAddonsDiscount } from '../constants/pricing';
+import { getSelfDriveDeliveryFee, loadSelfDriveDeliveryFee, calculateSecurityDeposit, calculateRentalPricing, calculateWithDriver, modifyLengthOfStayTier, longTripAddonsDiscount, keepBookedDayPrices, bookedRentalForModify } from '../constants/pricing';
 import { getDatePriceMap } from './carPricingApi';
 
 const BOOKING_SELECT = `
@@ -256,7 +256,7 @@ export function recomputeBookingCost(booking, { startDate, endDate, pickupTime, 
   // Same inputs checkout/payment.js feeds calculateRentalPricing, so a
   // modified booking keeps the car's discount, length-of-stay tiers and
   // per-date overrides instead of silently repricing at the full daily rate.
-  const pricing = calculateRentalPricing({
+  const repriced = calculateRentalPricing({
     startDate,
     endDate,
     pickupTime: pickupTime ?? booking.pickup_time,
@@ -275,6 +275,20 @@ export function recomputeBookingCost(booking, { startDate, endDate, pickupTime, 
       endsAt: car.discount_ends_at ?? null,
     },
   });
+  // Days the booking already has keep the price they were booked at; only new days are charged at today's rates.
+  const pricing = keepBookedDayPrices(repriced, bookedRentalForModify({
+    startDate: booking.start_date,
+    endDate: booking.end_date,
+    pickupTime: booking.pickup_time,
+    returnTime: booking.return_time,
+    drivenBy: booking.drive_type,
+    billableDays: booking.billable_days,
+    rentalCost: booking.rental_cost,
+    longTripDiscountAmount: booking.long_trip_discount_amount,
+    longTripDiscountAddons: booking.long_trip_discount_addons,
+    lockedTier: booking.long_trip_discount ?? null,
+    carTiers: car.length_of_stay_discounts ?? [],
+  }));
   const rentalCost = pricing.rentalCost;
 
   const existingAddonNames = booking.addon_names ?? [];

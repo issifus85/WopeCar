@@ -7,6 +7,8 @@ import {
   nextLengthOfStayTier,
   modifyLengthOfStayTier,
   longTripAddonsDiscount,
+  keepBookedDayPrices,
+  bookedRentalForModify,
 } from './pricing';
 
 function hoursFrom(date, hours) {
@@ -546,5 +548,79 @@ describe('long-trip discount on modifications and add-ons', () => {
     expect(longTripAddonsDiscount(2250, tiers[0])).toBe(112.5);
     expect(longTripAddonsDiscount(2250, { minDays: 7, type: 'flat', value: 200 })).toBe(0);
     expect(longTripAddonsDiscount(2250, null)).toBe(0);
+  });
+});
+
+describe('keepBookedDayPrices - days already booked keep their price on a change', () => {
+  const tiers = [{ minDays: 7, type: 'percentage', value: 5 }, { minDays: 28, type: 'percentage', value: 10 }];
+  const reprice = ({ startDate, endDate, drivenBy = 'Chauffeur', rates = {}, dailyRate = 1700, lockedTier = null, discount }) =>
+    calculateRentalPricing({
+      startDate, endDate, pickupTime: '10:00', returnTime: '20:30', drivenBy, dailyRate,
+      getDatePrice: (iso) => rates[iso],
+      lengthOfStayTier: (days) => modifyLengthOfStayTier(lockedTier, tiers, days),
+      discount,
+    });
+  const booked = (fields) => bookedRentalForModify({ pickupTime: '10:00', returnTime: '20:30', drivenBy: 'Chauffeur', carTiers: tiers, ...fields });
+
+  test('WC-2026-5090: 4 days booked at 1,785 extended by one day at 1,700 = 8,840, not 5 x 1,700', () => {
+    const original = booked({ startDate: '2026-12-20', endDate: '2026-12-23', billableDays: 4, rentalCost: 7140 });
+    const result = keepBookedDayPrices(reprice({ startDate: '2026-12-20', endDate: '2026-12-24' }), original);
+    expect(result.billableDays).toBe(5);
+    expect(result.keptDays).toBe(4);
+    expect(result.addedDays).toBe(1);
+    expect(result.rentalCost).toBe(8840);
+    expect(result.dailyBreakdown.map((d) => d.rate)).toEqual([1785, 1785, 1785, 1785, 1700]);
+  });
+
+  test('a price rise after booking does not raise the days already booked either', () => {
+    const original = booked({ startDate: '2027-01-10', endDate: '2027-01-12', billableDays: 3, rentalCost: 3000 });
+    const result = keepBookedDayPrices(reprice({ startDate: '2027-01-10', endDate: '2027-01-13', dailyRate: 1200 }), original);
+    expect(result.rentalCost).toBe(3000 + 1200);
+  });
+
+  test('shortening refunds the removed days at what they were booked for', () => {
+    const original = booked({ startDate: '2026-12-20', endDate: '2026-12-23', billableDays: 4, rentalCost: 7140 });
+    const result = keepBookedDayPrices(reprice({ startDate: '2026-12-20', endDate: '2026-12-22' }), original);
+    expect(result.rentalCost).toBe(3 * 1785);
+  });
+
+  test('moving the trip to entirely new dates prices it at today\'s rates', () => {
+    const original = booked({ startDate: '2026-12-20', endDate: '2026-12-23', billableDays: 4, rentalCost: 7140 });
+    const fresh = reprice({ startDate: '2027-01-05', endDate: '2027-01-08' });
+    expect(keepBookedDayPrices(fresh, original)).toBe(fresh);
+  });
+
+  test('a kept long-trip tier keeps the booked days exactly as paid; new days get the tier and the listing discount', () => {
+    const tier = { minDays: 7, type: 'percentage', value: 5 };
+    const discount = { enabled: true, type: 'percentage', value: 10 };
+    // Booked 7 days at 1,000 (before discounts): 7,000 - 5% - 10% = 5,985, long-trip discount 350.
+    const original = booked({
+      startDate: '2027-02-01', endDate: '2027-02-07', billableDays: 7, rentalCost: 5985, longTripDiscountAmount: 350, lockedTier: tier,
+    });
+    expect(original.tier).toEqual(tier);
+    // Today the car is 1,200 a day; one day added.
+    const result = keepBookedDayPrices(
+      reprice({ startDate: '2027-02-01', endDate: '2027-02-08', dailyRate: 1200, lockedTier: tier, discount }),
+      original,
+    );
+    // 5,985 kept + 1,200 x 0.95 x 0.9 = 1,026 for the new day.
+    expect(result.rentalCost).toBe(7011);
+    expect(result.lengthOfStayDiscountAmount).toBe(410);
+  });
+
+  test('shortened below the tier: the kept days lose the long-trip discount', () => {
+    const tier = { minDays: 7, type: 'percentage', value: 5 };
+    const original = booked({
+      startDate: '2027-02-01', endDate: '2027-02-07', billableDays: 7, rentalCost: 6650, longTripDiscountAmount: 350, lockedTier: tier,
+    });
+    const result = keepBookedDayPrices(reprice({ startDate: '2027-02-01', endDate: '2027-02-05', dailyRate: 1200, lockedTier: tier }), original);
+    expect(result.appliedLengthOfStayTier).toBeNull();
+    expect(result.rentalCost).toBe(5000);
+    expect(result.lengthOfStayDiscountAmount).toBe(0);
+  });
+
+  test('no stored rental (e.g. a booking not yet synced) falls back to today\'s prices', () => {
+    const fresh = reprice({ startDate: '2026-12-20', endDate: '2026-12-24' });
+    expect(keepBookedDayPrices(fresh, null)).toBe(fresh);
   });
 });
