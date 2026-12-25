@@ -132,7 +132,7 @@ export default function BookingDetailScreen() {
   const { activeCurrency } = useCurrency();
   const { settings } = useSettings();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { bookings, modifyBooking, cancelBooking, refreshBookings } = useBookings();
+  const { bookings, isLoading: bookingsLoading, modifyBooking, cancelBooking, refreshBookings } = useBookings();
   const { conversations, notifyBookingEvent } = useInbox();
 
   // Balance due: staff raised the total of this PAID booking without taking payment (bookings.balance_due). The renter pays exactly that
@@ -719,6 +719,15 @@ export default function BookingDetailScreen() {
   };
 
   if (!booking) {
+    // Opened straight from a notification right after launch, bookings may still be loading: wait rather than say
+    // "not found" for a booking that is about to appear.
+    if (bookingsLoading) {
+      return (
+        <View style={styles.centerState}>
+          <ActivityIndicator color={colors.teal} />
+        </View>
+      );
+    }
     return (
       <View style={styles.centerState}>
         <Text style={styles.notFoundText}>Booking not found.</Text>

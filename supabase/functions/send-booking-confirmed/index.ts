@@ -313,7 +313,7 @@ Deno.serve(async (req) => {
         booking_id: booking.id,
       });
       await adminClient.functions.invoke('send-push-notification', {
-        body: { notifications: [{ userId: booking.renter_id, title: notifyTitle, body: notifyBody }] },
+        body: { notifications: [{ userId: booking.renter_id, title: notifyTitle, body: notifyBody, data: { url: `/booking/${booking.id}` } }] },
       });
     } catch (_e) {
       // best-effort - a failed push/in-app shouldn't fail the confirm flow

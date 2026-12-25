@@ -4,7 +4,7 @@ import supabase from '../services/supabase';
 import * as inboxStorage from '../services/inboxStorage';
 import * as conversationsApi from '../services/conversationsApi';
 import * as notificationsApi from '../services/notificationsApi';
-import { sendLocalPushNotification, registerNotificationResponseHandler, setAppBadgeCount } from '../services/pushNotifications';
+import { sendLocalPushNotification, setAppBadgeCount } from '../services/pushNotifications';
 import { sendEmail } from '../services/emailService';
 import { sendSms } from '../services/smsService';
 import { useSettings } from './SettingsContext';
@@ -155,16 +155,6 @@ export function InboxProvider({ children }) {
       }
       setIsLoading(false);
     });
-  }, []);
-
-  // Native: tapping a delivered notification deep-links into the relevant
-  // screen. Registered once - the imperative `router` singleton is used
-  // inside pushNotifications.js since this fires outside any component's
-  // render pass. No-op on web (the web equivalent is wired per-notification
-  // via `.onclick` inside sendLocalPushNotification itself).
-  useEffect(() => {
-    const unregister = registerNotificationResponseHandler();
-    return unregister;
   }, []);
 
   // --- Server-backed conversations & notifications ---------------------

@@ -39,6 +39,7 @@ import SplashVideoScreen from '../components/SplashVideoScreen';
 import supabase from '../services/supabase';
 import { parseTokensFromUrl, parseAuthErrorFromUrl } from '../services/supabaseAuthApi';
 import { initialUrlPromise } from '../services/initialUrl';
+import { hasPendingLaunchNotification, openLaunchNotification, registerNotificationResponseHandler } from '../services/pushNotifications';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -59,6 +60,8 @@ export default function RootLayout() {
   // long it takes the user to notice "Tap to skip", which reads as a
   // broken/blank page.
   const [showIntro, setShowIntro] = useState(() => {
+    // Opened by tapping a notification: go straight to what it was about, not the intro video first.
+    if (Platform.OS !== 'web' && hasPendingLaunchNotification()) return false;
     if (Platform.OS !== 'web' || typeof window === 'undefined') return true;
     // 'error=' covers a link Supabase considers already used/expired (see
     // parseAuthErrorFromUrl) - that's still a real auth redirect landing
@@ -199,7 +202,17 @@ function RootNavigator({ authRedirectType }) {
     if (settings.appMode === 'vendor') {
       router.replace('/vendor');
     }
+    // A notification tap that launched the app opens its screen on top of the landing screen chosen above (so Back
+    // returns there). Done here, after that redirect, because the redirect would otherwise replace it.
+    openLaunchNotification();
   }, [settingsLoading, settings.appMode, router]);
+
+  // Taps on notifications while the app is open or in the background. Waits for the launch handling above, so a tap
+  // that started the app is not opened first and then replaced by the vendor redirect.
+  useEffect(() => {
+    if (settingsLoading) return undefined;
+    return registerNotificationResponseHandler();
+  }, [settingsLoading]);
 
   // Password-reset AND email-confirmation link landing, for both platforms
   // a Supabase auth email might be opened on. Mirrors

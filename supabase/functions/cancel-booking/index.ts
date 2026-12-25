@@ -215,7 +215,9 @@ Deno.serve(async (req) => {
     }
     if (reason) renterBody += ` Reason: ${reason}`;
 
-    const pushNotifications: { userId: string; title: string; body: string }[] = [];
+    const pushNotifications: { userId: string; title: string; body: string; data: { url: string } }[] = [];
+    // Tapping the push opens the booking (same screen the in-app notification opens).
+    const bookingUrl = { url: `/booking/${booking.id}` };
     // One notification per person: the renter/vendor rows below and the
     // admin fan-out can name the same user (a staff renter, or a vendor who
     // is also support), who used to receive both.
@@ -229,7 +231,7 @@ Deno.serve(async (req) => {
       body: renterBody,
       booking_id: booking.id,
     });
-    pushNotifications.push({ userId: booking.renter_id, title: 'Booking cancelled', body: renterBody });
+    pushNotifications.push({ userId: booking.renter_id, title: 'Booking cancelled', body: renterBody, data: bookingUrl });
 
     if (vendorUserId && !notified.has(vendorUserId)) {
       notified.add(vendorUserId);
@@ -241,7 +243,7 @@ Deno.serve(async (req) => {
         body: vendorBody,
         booking_id: booking.id,
       });
-      pushNotifications.push({ userId: vendorUserId, title: 'Booking cancelled', body: vendorBody });
+      pushNotifications.push({ userId: vendorUserId, title: 'Booking cancelled', body: vendorBody, data: bookingUrl });
     }
 
     // Admin/support - every admin gets an in-app + push notification too
@@ -262,7 +264,7 @@ Deno.serve(async (req) => {
         body: adminBody,
         booking_id: booking.id,
       });
-      pushNotifications.push({ userId: adminUser.id, title: 'Booking cancelled', body: adminBody });
+      pushNotifications.push({ userId: adminUser.id, title: 'Booking cancelled', body: adminBody, data: bookingUrl });
     }
 
     if (pushNotifications.length) {
