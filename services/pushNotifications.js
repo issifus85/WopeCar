@@ -206,12 +206,65 @@ export async function unregisterPushToken() {
   }
 }
 
+// Each tap is handled once. The tap that launched the app can reach us twice (from getLastNotificationResponse below and
+// from the listener), and the native side keeps that last tap across a JS reload (an OTA update), so without this the
+// same notification would open its screen again.
+const handledResponseIds = new Set();
+function claimResponse(response) {
+  const id = response?.notification?.request?.identifier;
+  if (!id) return true;
+  if (handledResponseIds.has(id)) return false;
+  handledResponseIds.add(id);
+  return true;
+}
+
+function responseUrl(response) {
+  return response?.notification?.request?.content?.data?.url ?? null;
+}
+
+// A tap on a notification while the app was fully closed starts the app, but that tap happens before any listener is
+// registered, so the listener never sees it and the app just opened on Home. expo-notifications keeps that launching
+// tap for us to read once the app has started.
+function getLaunchResponse() {
+  if (Platform.OS === 'web') return null;
+  try {
+    const response = Notifications.getLastNotificationResponse();
+    if (!response || !responseUrl(response)) return null;
+    const id = response.notification?.request?.identifier;
+    return id && handledResponseIds.has(id) ? null : response;
+  } catch {
+    return null;
+  }
+}
+
+// True when the app was just opened by tapping a notification that has somewhere to go (RootLayout skips the intro
+// video for it, so the person lands on the screen they tapped for).
+export function hasPendingLaunchNotification() {
+  return !!getLaunchResponse();
+}
+
+// Opens the screen of the notification that launched the app, if any. Call once the navigator is mounted.
+export function openLaunchNotification() {
+  const response = getLaunchResponse();
+  if (!response || !claimResponse(response)) return false;
+  try {
+    Notifications.clearLastNotificationResponse();
+  } catch {
+    // Older native builds without the clear call: claimResponse above still stops a repeat in this JS session.
+  }
+  openNotificationUrl(responseUrl(response));
+  return true;
+}
+
+// Taps while the app is running or in the background. Registered by RootNavigator, after it has opened any launching
+// tap, so the two never race (and claimResponse stops the launching tap being opened twice).
 export function registerNotificationResponseHandler() {
   if (Platform.OS === 'web') return undefined;
 
   const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-    const url = response.notification.request.content.data?.url;
-    if (url) openNotificationUrl(url);
+    const url = responseUrl(response);
+    if (!url || !claimResponse(response)) return;
+    openNotificationUrl(url);
   });
 
   return () => subscription.remove();

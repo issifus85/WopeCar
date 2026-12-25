@@ -767,7 +767,7 @@ async function handleModify(req: Request, body: ModifyBody, internalActAs: strin
       booking_id: booking.id,
     });
 
-    const pushNotifications = [{ userId: booking.renter_id, title: balanceDue > 0 ? 'Booking updated - balance due' : 'Booking updated', body: breakdownBody }];
+    const pushNotifications = [{ userId: booking.renter_id, title: balanceDue > 0 ? 'Booking updated - balance due' : 'Booking updated', body: breakdownBody, data: { url: `/booking/${booking.id}` } }];
 
     if (pushNotifications.length) {
       await adminClient.functions.invoke('send-push-notification', { body: { notifications: pushNotifications } }).catch(() => {});
