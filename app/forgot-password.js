@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, Platform } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FONTS } from '../constants/theme';
 import { useAppTheme } from '../contexts/ThemeContext';
@@ -13,7 +13,10 @@ export default function ForgotPasswordScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { requestPasswordReset, verifyPasswordResetCode } = useAuth();
 
-  const [email, setEmail] = useState('');
+  // Login screen passes the email already typed there, so a guest sent
+  // here after "this email already has an account" doesn't retype it.
+  const { email: emailParam } = useLocalSearchParams();
+  const [email, setEmail] = useState(typeof emailParam === 'string' ? emailParam : '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [isSent, setIsSent] = useState(false);

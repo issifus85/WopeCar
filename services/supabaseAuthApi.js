@@ -149,6 +149,22 @@ export async function register({ name, firstName, lastName, email, password, pho
   });
   if (error) throw error;
 
+  // With email confirmation on, Supabase answers a sign-up for an email that
+  // already has an account with a fake success (no session, no email sent)
+  // so it doesn't reveal which emails exist. The only tell is an empty
+  // identities list. Without this check the app said "check your email" and
+  // nothing ever arrived - which is exactly what a website guest (whose
+  // account was created at guest checkout, with no password) hits when they
+  // later try to "sign up" in the app with their booking email. Same check
+  // as Wopecar-website's AuthContext signUp (PR #1).
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    const existsError = new Error(
+      'This email already has a WopeCar account. Sign in, or tap "Forgot password?" to set a new password. If you booked on wopecar.com as a guest, your bookings are already in this account.'
+    );
+    existsError.code = 'account_exists';
+    throw existsError;
+  }
+
   if (!data.session) {
     // Email confirmation is required by this project's Auth settings - the
     // account was created but there is no real session to log the caller

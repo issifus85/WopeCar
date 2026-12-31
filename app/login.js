@@ -124,6 +124,14 @@ export default function LoginScreen() {
       }
       navigateAfterAuth();
     } catch (e) {
+      if (e?.code === 'account_exists') {
+        // Move them to Sign In with the email kept, so "Forgot password?"
+        // (only shown on that tab) is right there. setMode, not switchMode,
+        // because switchMode clears the message we're about to show.
+        setMode('login');
+        setPassword('');
+        setConfirmPassword('');
+      }
       setError(e.message || 'Something went wrong. Please try again.');
     } finally {
       setIsSubmitting(false);
@@ -302,7 +310,7 @@ export default function LoginScreen() {
             )}
 
             {!isSignUp && (
-              <TouchableOpacity style={styles.forgotLink} onPress={() => router.push('/forgot-password')}>
+              <TouchableOpacity style={styles.forgotLink} onPress={() => router.push({ pathname: '/forgot-password', params: email ? { email: email.trim() } : {} })}>
                 <Text style={styles.forgotText}>Forgot password?</Text>
               </TouchableOpacity>
             )}
