@@ -96,7 +96,7 @@ function buildCostRows(booking: any) {
 }
 
 // deno-lint-ignore no-explicit-any
-function buildEmailHtml({ booking, car, vendor, renterName, supportEmail }: any) {
+function buildEmailHtml({ booking, car, vendor, renterName, renterEmail, supportEmail }: any) {
   const body = `
       <div style="padding:28px 24px;">
         <div style="text-align:center;margin-bottom:24px;">
@@ -118,6 +118,10 @@ function buildEmailHtml({ booking, car, vendor, renterName, supportEmail }: any)
         </table>
 
         ${buildCostRows(booking)}
+        ${renterEmail ? `
+        <div style="background:#EEF9F9;border-radius:12px;padding:14px 16px;margin-top:20px;font-size:13px;line-height:1.5;color:#154B59;">
+          Your booking is saved to an account under <strong>${escapeHtml(renterEmail)}</strong>. To view or change it on <a href="https://wopecar.com/login" style="color:#3EB6BA;">wopecar.com</a> or in the WopeCar app, sign in with this email using &quot;Forgot password?&quot; to set a password, or Continue with Google.
+        </div>` : ''}
       </div>
       <div style="background:#f5f5f5;padding:16px 24px;text-align:center;">
         <p style="font-size:12px;color:#999999;margin:0;">Questions? Contact us${supportEmail ? ` at <a href="mailto:${escapeHtml(supportEmail)}" style="color:#3EB6BA;">${escapeHtml(supportEmail)}</a>` : ''}.</p>
@@ -294,6 +298,7 @@ Deno.serve(async (req) => {
       car: booking.cars,
       vendor: booking.vendors,
       renterName: renterProfile?.full_name,
+      renterEmail,
       supportEmail,
     });
 
